@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": "com.idj.fvbxhiqw",
+  "name": "911爆料",
+  "version": "1.0.0",
+  "author": {
+    "name": "s949492225",
+    "contact": "https://github.com/s949492225"
+  },
+  "type": "video",
+  "adult": true,
+  "minAppVersion": "1.6.50",
+  "entry": "main.js",
+  "permissions": {
+    "http": [
+      "bet.fvbxhiqw.cc"
+    ],
+    "media": [
+      "bet.fvbxhiqw.cc",
+      "pic.vojggi.cn",
+      "*.orwebn.cn",
+      "*.rfcbyf.cn",
+      "*.micgqv.cn",
+      "*.qzorxf.cn",
+      "*.oolrvd.cn"
+    ],
+    "storage": false,
+    "login": false
+  },
+  "capabilities": [
+    "home",
+    "category",
+    "search",
+    "detail",
+    "play"
+  ],
+  "update": {
+    "url": "https://my-name-is-alan.github.io/idj-plugins/packages/911bl.idjplugin"
+  },
+  "description": "911爆料：首页、今日大瓜、正文图文与多视频卡片、搜索和 HLS 播放。"
+}
