@@ -76,7 +76,7 @@ class PlayerSession internal constructor(
     private val scope: CoroutineScope,
 ) {
     private val lib = IdjApp.instance.library
-    val fixture = BuildConfig.DEBUG && seriesId == "ui-color-bars"
+    val fixture = BuildConfig.DEBUG && PlayerFixture.isFixture(seriesId)
     /** Chapters of a video book: the owner loads them and keeps the player. */
     val queued = queue != null
     private var queue: VideoQueueSession? = queue
@@ -315,9 +315,9 @@ class PlayerSession internal constructor(
         loadJob?.cancel()
         loadJob = scope.launch {
             if (fixture) {
-                detail = HGSeriesDetail(seriesId = seriesId, title = "本地彩条测试 · 非真实片源", totalEps = 48, source = "本地测试",
+                detail = PlayerFixture.detailProvider?.invoke(seriesId) ?: HGSeriesDetail(seriesId = seriesId, title = "本地彩条测试 · 非真实片源", totalEps = 48, source = "本地测试",
                     episodes = (1..48).map { HGEpisode(it, "fixture-$it", 60, "彩条第 $it 段") })
-                moveTo(startEp.coerceIn(0, 47))
+                moveTo(fixtureStartIndex(startEp))
                 return@launch
             }
             try {
@@ -366,6 +366,10 @@ class PlayerSession internal constructor(
 
     fun next() { neighbour(1)?.let { select(it) } }
     fun prev() { neighbour(-1)?.let { select(it) } }
+
+    /** 彩条夹具沿用「startEp 即下标」的旧约定；电视端夹具按集号定位。 */
+    private fun fixtureStartIndex(startEp: Int): Int =
+        if (seriesId.startsWith(PlayerFixture.TV_PREFIX)) episodes.indexOfFirst { it.ep == startEp }.coerceAtLeast(0) else startEp.coerceIn(0, 47)
 
     private fun moveTo(index: Int) {
         if (epIndex >= 0 && epIndex != index) centerSuppressed = true
@@ -1021,7 +1025,7 @@ class PlayerSession internal constructor(
     }
 
     private fun recordProgress(force: Boolean) {
-        if (queued || fixture) return
+        if (queued || seriesId == PlayerFixture.COLOR_BARS) return
         val d = detail ?: return
         val ep = episode ?: return
         val now = System.currentTimeMillis()

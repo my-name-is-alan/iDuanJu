@@ -33,6 +33,7 @@ class TvActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        TvDebugBridge.install()
         setContent {
             IdjTheme(dark = true) {
                 Surface(Modifier.fillMaxSize(), color = IdjThemeColors.bg) { TvRoot() }
