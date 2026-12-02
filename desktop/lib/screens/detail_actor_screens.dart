@@ -563,6 +563,7 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
                                     ),
                                     const SizedBox(width: 10),
                                   ],
+                                  if (detail.blocks.isNotEmpty) const Spacer(),
                                   YMControlSurface(
                                     circle: true,
                                     width: 46,

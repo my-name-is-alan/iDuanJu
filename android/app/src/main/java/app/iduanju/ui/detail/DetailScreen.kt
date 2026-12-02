@@ -264,6 +264,8 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (dd.blocks.isEmpty()) {
                                         PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp) { play(seriesId, startEp) }
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
                                     }
                                     Heart(seriesId, dd, 48.dp)
                                     ShareButton(dd.title, 48.dp)
@@ -794,6 +796,8 @@ private fun TabletPortraitHero(
                 ) {
                     if (d.blocks.isEmpty()) {
                         PrimaryPlayButton(playTitle, resumeFraction, d.episodes.isNotEmpty(), Modifier.weight(1f), height = 50.dp) { onPlay(sid, startEp) }
+                    } else {
+                        Spacer(Modifier.weight(1f))
                     }
                     Heart(sid, d, 50.dp)
                     ShareButton(d.title, 50.dp)
@@ -848,6 +852,10 @@ private fun DetailBody(
         ) {
             if (d.blocks.isEmpty()) {
                 PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp) { onPlay(sid, startEp) }
+            } else {
+                // Rich content has no top Play CTA; preserve the favorite action while aligning
+                // the compact action cluster to the trailing edge.
+                Spacer(Modifier.weight(1f))
             }
             Heart(sid, d, 48.dp)
             ShareButton(d.title, 48.dp)

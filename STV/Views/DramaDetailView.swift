@@ -246,6 +246,8 @@ struct DramaDetailView: View {
                             HStack(spacing: 10) {
                                 if d.blocks.isEmpty {
                                     DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 48, id: "detail.play", enabled: !d.episodes.isEmpty)
+                                } else {
+                                    Spacer(minLength: 0)
                                 }
                                 DetailHeart(series: series, size: 48, id: "detail.favorite")
                             }
@@ -469,6 +471,8 @@ struct DramaDetailView: View {
                 HStack(spacing: 10) {
                     if d.blocks.isEmpty {
                         DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 48, id: "detail.play", enabled: !d.episodes.isEmpty)
+                    } else {
+                        Spacer(minLength: 0)
                     }
                     DetailHeart(series: series, size: 48, id: "detail.favorite")
                 }
@@ -492,6 +496,10 @@ struct DramaDetailView: View {
             HStack(spacing: 12) {
                 if d.blocks.isEmpty {
                     DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 50, id: "detail.play", enabled: !d.episodes.isEmpty)
+                } else {
+                    // Rich articles have no top Play CTA; keep the lone favorite action aligned
+                    // with the trailing edge instead of leaving an orphaned button at the left.
+                    Spacer(minLength: 0)
                 }
                 DetailHeart(series: series, size: 50, id: "detail.favorite")
             }
