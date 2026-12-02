@@ -54,4 +54,5 @@ cd desktop && flutter pub get && flutter analyze && flutter test
 ## 原型
 
 - `prototypes/android-tv/`：Android TV 交互网页原型，双击其中的 `index.html` 即可在浏览器打开，无需构建。键盘端到端测试：`node --test 'prototypes/android-tv/tests/*.test.mjs'`（需本机 Google Chrome）。
+- Android TV 正式端开发说明：`docs/ANDROID-TV-HANDOFF.md`（实现模型开工前必读）。
 - 最近进度快照：`docs/mem/android-tv-web-prototype.md`（本地，不入库）。
