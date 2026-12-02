@@ -3550,9 +3550,7 @@ private struct PluginPagedList: View {
                 .buttonStyle(.plain)
                 .accessibilityHint(String(describing: error))
             } else if hasMore {
-                Color.clear
-                    .frame(height: 1)
-                    .onAppear(perform: loadMore)
+                PluginLoadMoreSentinel(loadMore: loadMore)
             }
         }
         .padding(.horizontal, layout.pagePadding)
@@ -3597,9 +3595,7 @@ private struct PluginEditorialBoardList: View {
                     .buttonStyle(.plain)
                     .accessibilityHint(String(describing: error))
                 } else if pager.hasMore {
-                    Color.clear
-                        .frame(height: 1)
-                        .onAppear { pager.loadMore() }
+                    PluginLoadMoreSentinel { pager.loadMore() }
                 }
             }
         }
@@ -3611,6 +3607,31 @@ private struct PluginEditorialBoardList: View {
         pager.reset { prev, seen in
             try await board.fetch(prev, seen)
         }
+    }
+}
+
+/// Load only when the sentinel is genuinely near the viewport. A bare `onAppear` can be called
+/// repeatedly during SwiftUI updates even while the row is far below the fold, which caused the
+/// pager to fetch page after page and grow the view tree to gigabytes.
+private struct PluginLoadMoreSentinel: View {
+    let loadMore: () -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(height: 1)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { check(proxy) }
+                        .compatOnChange(of: proxy.frame(in: .global).minY) { _ in check(proxy) }
+                }
+            }
+    }
+
+    private func check(_ proxy: GeometryProxy) {
+        let y = proxy.frame(in: .global).minY
+        guard y > 0, y < UIScreen.main.bounds.height - 80 else { return }
+        DispatchQueue.main.async(execute: loadMore)
     }
 }
 
