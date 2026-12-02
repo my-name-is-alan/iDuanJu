@@ -62,9 +62,10 @@ fun tvFocus(
     val latestOnClick by rememberUpdatedState(onClick)
     val latestOnFocused by rememberUpdatedState(onFocused)
     var isFocused by remember(key) { mutableStateOf(false) }
-    DisposableEffect(key, scope, catchAll) {
+    DisposableEffect(key, scope, catchAll, nav) {
         node.scope = scope
         node.catchAll = catchAll
+        node.nav = nav
         node.onClick = { latestOnClick() }
         registry.register(node)
         onDispose { registry.unregister(key, node) }

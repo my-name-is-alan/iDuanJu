@@ -11,6 +11,7 @@ import app.iduanju.ui.UiEvidence
 import app.iduanju.ui.tv.TvActivity
 import app.iduanju.tv.support.assertSingleFocus
 import app.iduanju.tv.support.focusedTag
+import app.iduanju.tv.support.hasTag
 import app.iduanju.tv.support.press
 import app.iduanju.tv.support.pressUntil
 import app.iduanju.tv.support.textOf
@@ -42,8 +43,7 @@ private class Path(val ui: TvRule) {
 
 /**
  * 电视端主路径（对应原型 tests/keyboard-flow.test.mjs，按同一顺序逐步断言）：
- * 找剧 → 选集 → 播放 → 返回 → 续看 → 逐级返回。只用方向键、OK、返回。
- * 原型的最后一步「首页继续观看出现刚看的剧」依赖电视首页，随首页里程碑补上。
+ * 找剧 → 选集 → 播放 → 返回 → 续看 → 逐级返回 → 首页继续观看。只用方向键、OK、返回。
  */
 @RunWith(AndroidJUnit4::class)
 class TvMainPathTest {
@@ -73,6 +73,7 @@ class TvMainPathTest {
         step("返回详情时焦点回到刚才那一集，进度已记录") { backAndCheckProgress(p) }
         step("续看：从主按钮继续，定位到上次的位置") { resume(p) }
         step("逐级返回：播放器 → 详情主按钮 → 找剧原卡片 → 侧栏") { backStepByStep(p) }
+        step("首页「继续观看」出现刚看的剧") { homeContinueWatching(p) }
     }
 
     private fun enterDiscover(ui: TvRule) {
@@ -120,6 +121,13 @@ class TvMainPathTest {
         val notice = androidx.compose.ui.test.hasText("继续播放", substring = true)
         p.ui.waitUntil(PLAYBACK_TIMEOUT_MS) { p.ui.onAllNodes(notice).fetchSemanticsNodes().isNotEmpty() }
         p.ui.waitUntil(PLAYBACK_TIMEOUT_MS) { UiEvidence.playerPositionMs >= p.savedMs - RESUME_TOLERANCE_MS }
+    }
+
+    private fun homeContinueWatching(p: Path) {
+        p.ui.pressUntil(Key.DirectionUp, "侧栏「首页」") { it == "rail:home" }
+        p.ui.press(Key.DirectionCenter)
+        p.ui.waitUntil(PLAYBACK_TIMEOUT_MS) { p.ui.hasTag("home:continue:${p.showId}") }
+        assertTrue("继续观看货架应包含刚看的剧", p.ui.hasTag("home:continue:${p.showId}"))
     }
 
     private fun backStepByStep(p: Path) {

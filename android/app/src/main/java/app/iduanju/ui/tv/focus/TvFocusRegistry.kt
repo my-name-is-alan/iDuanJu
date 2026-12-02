@@ -38,7 +38,7 @@ val LocalTvClipId = compositionLocalOf<Int?> { null }
 class TvFocusNode(
     val key: String,
     val zone: String?,
-    val nav: Map<TvKey.Direction, String>,
+    nav: Map<TvKey.Direction, String>,
     val requester: FocusRequester,
     scope: TvFocusScope,
     catchAll: TvCatchAll?,
@@ -48,6 +48,8 @@ class TvFocusNode(
         internal set
     var catchAll: TvCatchAll? = catchAll
         internal set
+    /** 显式方向目标；会随页面状态变化（如子榜行在 Hero 加载后才指向 Hero）。 */
+    var nav: Map<TvKey.Direction, String> = nav
     var bounds: Rect = Rect.Zero
         internal set
     var clipId: Int? = null
@@ -71,7 +73,7 @@ class TvFocusRegistry {
     private val clips = HashMap<Int, Rect>()
     /** 当前页面的分区记忆；TvPage 直接把页面记忆的 map 挂到这里，页面切换时整体替换。 */
     var zoneMemory: MutableMap<String, String> = LinkedHashMap()
-    var currentKey: String? = null
+    var currentKey by mutableStateOf<String?>(null)
         private set
     var activeScope: TvFocusScope? = null
     /** 当前页面（弹层之下）的作用域，弹层关闭后恢复；侧栏用它注册自己的节点。 */
