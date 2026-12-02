@@ -171,7 +171,13 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
                 val p = withContext(Dispatchers.IO) {
                     if (!isFilter) {
                         val prov = ia.plugins.video(rPid!!)
-                        val pageNo = if (reset) 1 else maxOf(2, seenIds.size / 12 + 1)
+                        // Page-number plugins put the next page in nextOffset; source pages
+                        // are not guaranteed to match the UI's 12-item batch size.
+                        val pageNo = if (reset) 1 else if (requestSession.isNullOrEmpty() && requestOffset >= 2) {
+                            requestOffset
+                        } else {
+                            maxOf(2, seenIds.size / 12 + 1)
+                        }
                         val res = prov.listBoard(catId, page = pageNo, offset = if (reset) null else requestOffset, sessionId = requestSession, seenIds = seenIds)
                         if (rankCats.isEmpty() && prov.categories.isNotEmpty()) {
                             withContext(Dispatchers.Main) {

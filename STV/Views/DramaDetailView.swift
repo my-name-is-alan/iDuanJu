@@ -116,7 +116,9 @@ struct DramaDetailView: View {
 
     var body: some View {
         Group {
-            if useTwoPane, let d = detail {
+            if let d = detail, !d.nestedItems.isEmpty {
+                nestedCollection(d)
+            } else if useTwoPane, let d = detail {
                 twoPane(d)
             } else if usePortraitEditorial, let d = detail {
                 ScrollView {
@@ -162,6 +164,7 @@ struct DramaDetailView: View {
         .compatOnChange(of: detail?.episodes.count) { settle() }
         .task(id: detail?.seriesId) {
             guard let d = detail else { return }
+            if !d.nestedItems.isEmpty { return }
             if series.source.isTVBox {
                 return // lines and episodes come with the detail
             }
@@ -170,6 +173,91 @@ struct DramaDetailView: View {
             }
             seasons = await SeasonStore.seasons(for: d, series: series)
         }
+    }
+
+    /// Curated archive pages ("排行榜 / 专辑 / 合集") are second-level lists. Keep the normal
+    /// detail route and player behavior untouched for ordinary articles, while rendering this
+    /// collection as a single-column list. Child rows recursively use the same detail route;
+    /// their response then decides whether to render another list or ordinary content.
+    private func nestedCollection(_ d: HGSeriesDetail) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 12) {
+                    DetailSourceBadge(text: series.source.label)
+                    Spacer(minLength: 8)
+                    Text("共 \(d.nestedItems.count) 篇")
+                        .dsFont(12, .medium, relativeTo: .caption)
+                        .foregroundStyle(STVTheme.tertiary)
+                }
+                Text(d.title)
+                    .dsFont(24, .heavy, relativeTo: .title2)
+                    .foregroundStyle(STVTheme.text)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
+                if !d.desc.isEmpty {
+                    Text(d.desc)
+                        .dsFont(13, relativeTo: .footnote)
+                        .foregroundStyle(STVTheme.secondary)
+                        .lineSpacing(3)
+                        .lineLimit(3)
+                        .padding(.top, 8)
+                }
+                LazyVStack(spacing: 10) {
+                    ForEach(d.nestedItems) { item in
+                        NavigationLink(value: Route.series(item)) {
+                            HStack(spacing: 12) {
+                                CoverView(
+                                    url: item.cover,
+                                    corner: 11,
+                                    maxPixelSize: CoverPixels.wide,
+                                    fallback: item.cover
+                                )
+                                .frame(width: 126, height: 78)
+
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(item.title)
+                                        .dsFont(14.5, .semibold, relativeTo: .subheadline)
+                                        .foregroundStyle(STVTheme.text)
+                                        .lineLimit(2)
+                                    if let remarks = item.subtitle, !remarks.isEmpty {
+                                        Text(remarks)
+                                            .dsFont(11.5, relativeTo: .caption)
+                                            .foregroundStyle(STVTheme.tertiary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(STVTheme.tertiary)
+                            }
+                            .padding(10)
+                            .background(STVTheme.glass, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(STVTheme.hairline, lineWidth: 0.6)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressScale(scale: 0.985))
+                        .accessibilityIdentifier("detail.collection.item.\(item.seriesId)")
+                    }
+                }
+                .padding(.top, 20)
+            }
+            .padding(.horizontal, layout.pagePadding)
+            // The detail screen hides the system navigation bar and overlays its 44pt back/share
+            // controls below the status bar. Keep the collection header clear of that floating bar.
+            .padding(.top, 112)
+            .padding(.bottom, 64)
+            .frame(maxWidth: layout.detailMaxWidth)
+            .frame(maxWidth: .infinity)
+            .compatScrollContent()
+        }
+        .scrollIndicators(.hidden)
+        .accessibilityIdentifier("detail.collection")
     }
 
     private var phone: some View {
@@ -243,15 +331,13 @@ struct DramaDetailView: View {
                             Text(title).dsFont(26, .heavy, relativeTo: .title).foregroundStyle(STVTheme.text)
                             if !heroMeta.isEmpty { Text(heroMeta).dsFont(13.5, relativeTo: .footnote).foregroundStyle(STVTheme.secondary) }
                             DetailInlineStats(detail: d)
-                            HStack(spacing: 10) {
-                                if d.blocks.isEmpty {
+                            if d.blocks.isEmpty {
+                                HStack(spacing: 10) {
                                     DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 48, id: "detail.play", enabled: !d.episodes.isEmpty)
-                                } else {
-                                    Spacer(minLength: 0)
+                                    DetailHeart(series: series, size: 48, id: "detail.favorite")
                                 }
-                                DetailHeart(series: series, size: 48, id: "detail.favorite")
+                                .padding(.top, 4)
                             }
-                            .padding(.top, 4)
                         }
                         .padding(.bottom, 36)
                     }
@@ -281,6 +367,15 @@ struct DramaDetailView: View {
             HStack(spacing: 0) {
                 DSBackButton(tone: overArt ? .overlay : .glass) { dismiss() }
                 Spacer(minLength: 0)
+                if isRichArticle {
+                    DetailHeart(
+                        series: series,
+                        size: 40,
+                        floating: overArt,
+                        id: "detail.nav.favorite"
+                    )
+                    .padding(.trailing, 6)
+                }
                 ShareLink(item: shareText) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 15.5, weight: .semibold))
@@ -302,6 +397,7 @@ struct DramaDetailView: View {
 
     /// Bars sit on the artwork (phone layout, before it scrolls away).
     private var overArt: Bool { !pinned && !isTabletLayout }
+    private var isRichArticle: Bool { detail?.blocks.isEmpty == false }
 
     private var shareText: String {
         let page = series.page.flatMap { $0.hasPrefix("http") ? "\n" + $0 : nil } ?? ""
@@ -311,7 +407,7 @@ struct DramaDetailView: View {
     /// Sticky actions: play capsule + coral heart once the inline action row scrolls off-screen.
     private var playBar: some View {
         ZStack(alignment: .bottom) {
-            if let d = detail, !d.episodes.isEmpty, actionsOut {
+            if let d = detail, d.blocks.isEmpty, !d.episodes.isEmpty, actionsOut {
                 HStack(spacing: 10) {
                     DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 50, expand: !barCompact, floating: true, id: "detail.playbar")
                     DetailHeart(series: series, size: 50, floating: true, id: "detail.bar.favorite")
@@ -468,15 +564,13 @@ struct DramaDetailView: View {
                 Text(title).dsFont(26, .heavy, relativeTo: .title).foregroundStyle(STVTheme.text).lineLimit(2)
                 if !heroMeta.isEmpty { Text(heroMeta).dsFont(14, relativeTo: .subheadline).foregroundStyle(STVTheme.secondary).lineLimit(1) }
                 DetailInlineStats(detail: d)
-                HStack(spacing: 10) {
-                    if d.blocks.isEmpty {
+                if d.blocks.isEmpty {
+                    HStack(spacing: 10) {
                         DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 48, id: "detail.play", enabled: !d.episodes.isEmpty)
-                    } else {
-                        Spacer(minLength: 0)
+                        DetailHeart(series: series, size: 48, id: "detail.favorite")
                     }
-                    DetailHeart(series: series, size: 48, id: "detail.favorite")
+                    .padding(.top, 4)
                 }
-                .padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -492,15 +586,9 @@ struct DramaDetailView: View {
     // MARK: - Body
 
     @ViewBuilder private func detailBody(_ d: HGSeriesDetail, showActions: Bool = true) -> some View {
-        if showActions {
+        if showActions, d.blocks.isEmpty {
             HStack(spacing: 12) {
-                if d.blocks.isEmpty {
-                    DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 50, id: "detail.play", enabled: !d.episodes.isEmpty)
-                } else {
-                    // Rich articles have no top Play CTA; keep the lone favorite action aligned
-                    // with the trailing edge instead of leaving an orphaned button at the left.
-                    Spacer(minLength: 0)
-                }
+                DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 50, id: "detail.play", enabled: !d.episodes.isEmpty)
                 DetailHeart(series: series, size: 50, id: "detail.favorite")
             }
             .padding(.horizontal, 20)
@@ -555,15 +643,17 @@ struct DramaDetailView: View {
             .padding(.top, 16)
         }
 
-        if showsEpisodes(d) {
-            if d.lines.count > 1 { lineSection(d).padding(.top, 22) }
-            VStack(alignment: .leading, spacing: 0) { episodeSection(d) }
-                .padding(.top, d.lines.count > 1 ? 18 : 22)
-        } else {
-            if d.lines.count > 1 { lineSection(d).padding(.top, 22) }
-            if !series.source.isTVBox {
-                VStack(alignment: .leading, spacing: 0) { sourcesSection }
-                    .padding(.top, 22)
+        if d.blocks.isEmpty {
+            if showsEpisodes(d) {
+                if d.lines.count > 1 { lineSection(d).padding(.top, 22) }
+                VStack(alignment: .leading, spacing: 0) { episodeSection(d) }
+                    .padding(.top, d.lines.count > 1 ? 18 : 22)
+            } else {
+                if d.lines.count > 1 { lineSection(d).padding(.top, 22) }
+                if !series.source.isTVBox {
+                    VStack(alignment: .leading, spacing: 0) { sourcesSection }
+                        .padding(.top, 22)
+                }
             }
         }
 

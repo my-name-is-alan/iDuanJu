@@ -50,7 +50,7 @@ manga18fx/
 | `home` | `{}` | `{ categories, items? }` | 打开插件首页 |
 | `category` | `{ id, page, filters }` | `{ items, page, hasMore }` | 分类翻页，`page` 从 1 开始 |
 | `search` | `{ keyword, page }` | `{ items, page, hasMore }` | 全局搜索会并发调用所有开着的插件 |
-| `detail` | `{ id }` | 视频：`{ title, cover, desc, lines:[{name, episodes:[{id,name}]}], blocks? }`；漫画：`{ title, cover, desc, chapters:[{id,name}] }` | 进详情页 |
+| `detail` | `{ id }` | 视频：`{ title, cover, desc, lines:[{name, episodes:[{id,name}]}], blocks?, mode?, items? }`；漫画：`{ title, cover, desc, chapters:[{id,name}] }` | 进详情页或二级列表 |
 | `play` | `{ line, episodeId, id }` | `{ streams:[{ url, format, headers, proxy? }], subtitles?, danmaku?, skip? }` | 点播放；`expiresAt` 到期前会再调 |
 | `pages` | `{ chapterId }` | `{ images:[{ url, transform? }], headers? }` | 漫画进章节 |
 | `danmaku` | `{ episodeKey, episodeId, seriesId, id, line, title, episodeName, ep, url, from, to }` | `{ items:[{ time, text, color?, mode?, likes? }], truncated? }` 等 | 可选；支持独立 `danmaku()` 导出或由 `play()` 直接返回 |
@@ -95,6 +95,26 @@ blocks: [
 | `video.url` | 视频 HTTPS 地址；`format` 可为 `hls` 或 `mp4`。可提供 `poster`、`headers`、`caption`。 |
 
 约束：最多读取 80 个块；文本单块最多 12000 字；图片和视频域名仍必须在 `permissions.media` 中声明，视频只接受公网 HTTPS 443 地址。单个块无效时 App 会跳过该块，其余块继续显示。
+
+### 二级列表详情（可选）
+
+App 点击任何列表卡片时都会先调用 `detail({ id })`，不会根据标题、封面或分类自行猜测跳转类型。该函数返回 `mode: "list"` 和有序 `items` 时，App 显示单列卡片列表；普通详情、图文混排详情以及不带该字段的旧插件响应始终显示详情页。
+
+因此二级列表的跳转完全由插件控制。点击子卡片仍走同一个 `detail()` 流程，可以继续打开下一级列表或普通详情：
+
+```js
+return {
+  title: '2026年度排行榜',
+  mode: 'list',
+  items: [
+    { id: '/archives/101/', title: '第一篇', cover: 'https://img.example.com/101.jpg' },
+    { id: '/archives/102/', title: '第二篇' }
+  ],
+  hasMore: false
+};
+```
+
+`items` 使用与 `category()` 相同的条目结构和过滤规则。插件应排除广告、站外赞助链接以及没有有效标题的卡片。`mode` 不是 `"list"`、没有 `items`，或条目全部无效时，App 都按普通详情页处理。未返回 `mode: "list"` 的旧插件行为保持不变。
 
 ## 4. 播放怎么描述（插件不碰播放器）
 

@@ -577,6 +577,7 @@ class MediaDetail {
   final List<PlayLine> lines;
   final List<ComicChapter> chapters;
   final List<DetailBlock> blocks;
+  final List<MediaItem> nestedItems;
 
   const MediaDetail({
     required this.id,
@@ -598,6 +599,7 @@ class MediaDetail {
     required this.lines,
     required this.chapters,
     this.blocks = const [],
+    this.nestedItems = const [],
   });
 
   String get sid => '$pluginId:$id';
@@ -631,6 +633,9 @@ class MediaDetail {
             .toList(),
         blocks: ((j['blocks'] as List?) ?? const [])
             .map((e) => DetailBlock.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        nestedItems: ((j['nestedItems'] as List?) ?? const [])
+            .map((e) => MediaItem.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
       );
 }

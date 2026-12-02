@@ -489,7 +489,17 @@ struct JSVideoProvider: SiteProvider {
         if c.id == Self.homeID || c.id.isEmpty {
             return try await list(c, page: seenIds.isEmpty ? 1 : 2)
         }
-        let nextPage = seenIds.isEmpty ? 1 : max(2, seenIds.count / 12 + 1)
+        // Page-number plugins report the next page in `nextOffset`. Do not infer their page
+        // size from the UI's 12-item batch: source pages may contain 20, 30 or more cards.
+        // Offset/session plugins keep the legacy estimate and consume `offset` explicitly.
+        let nextPage: Int
+        if seenIds.isEmpty {
+            nextPage = 1
+        } else if prev.sessionId == nil, let reported = prev.nextOffset, reported >= 2 {
+            nextPage = reported
+        } else {
+            nextPage = max(2, seenIds.count / 12 + 1)
+        }
         var arg: [String: Any] = ["id": c.id, "page": nextPage, "filters": [String: String]()]
         if let off = prev.nextOffset, !seenIds.isEmpty { arg["offset"] = off }
         if let sess = prev.sessionId, !sess.isEmpty { arg["sessionId"] = sess }
@@ -650,6 +660,9 @@ struct JSVideoProvider: SiteProvider {
         let actorNames = !cast.isEmpty ? cast.map(\.name) : PluginOut.strings(o["actors"])
         let epLabel = PluginOut.s(o["episodeLabel"], max: 40)
         let totalEps = max((o["totalEps"] as? NSNumber)?.intValue ?? 0, eps.count)
+        let nestedItems: [HGSeries] = PluginOut.s(o["mode"], max: 20).lowercased() == "list"
+            ? PluginOut.unique(((o["items"] as? [[String: Any]]) ?? []).prefix(120).compactMap(series)) { $0.id }
+            : []
         var det = HGSeriesDetail(
             source: source, seriesId: s.seriesId, title: title,
             cover: cover.isEmpty ? s.cover : PluginMedia.ref(plugin: pluginID, url: cover, headers: PluginOut.headers(o["coverHeaders"]), transform: PluginOut.transform(o["coverTransform"])),
@@ -664,7 +677,8 @@ struct JSVideoProvider: SiteProvider {
             tags: tags,
             favoriteCount: (o["favoriteCount"] as? NSNumber)?.intValue ?? 0,
             episodeLabel: epLabel.isEmpty ? (eps.count > 1 ? "共\(eps.count)集" : "长视频") : epLabel,
-            lines: playLines.count > 1 ? playLines : []
+            lines: playLines.count > 1 ? playLines : [],
+            nestedItems: nestedItems
         )
         det.rating = (o["rating"] as? NSNumber)?.doubleValue ?? 0
         det.ratingCount = PluginOut.s(o["ratingCount"], max: 40)

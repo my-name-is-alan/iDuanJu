@@ -322,6 +322,11 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         }
         val actorNames = if (cast.isNotEmpty()) cast.map { it.name } else PluginOut.strings(o.opt("actors"))
         val epLabel = PluginOut.s(o.opt("episodeLabel"), 40)
+        val nestedItems = if (PluginOut.s(o.opt("mode"), 20).lowercase() == "list") {
+            PluginOut.objs(o.opt("items"), 120).mapNotNull(::series).distinctBy { it.seriesId }
+        } else {
+            emptyList()
+        }
         return HGSeriesDetail(
             seriesId = seriesSid,
             title = title,
@@ -349,6 +354,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             source = m.name,
             lines = playLines,
             blocks = richBlocks(o.opt("blocks")),
+            nestedItems = nestedItems,
         )
     }
 

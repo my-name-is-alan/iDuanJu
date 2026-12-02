@@ -65,6 +65,8 @@ data class HGSeriesDetail(
     var isLive: Boolean = false,
     /** Ordered rich article blocks (text / image / video). Empty for legacy plugins. */
     var blocks: List<HGDetailBlock> = emptyList(),
+    /** A plugin detail response with mode="list" is a nested second-level collection page. */
+    var nestedItems: List<HGSeries> = emptyList(),
 )
 
 data class HGPage(

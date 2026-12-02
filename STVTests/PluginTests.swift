@@ -207,9 +207,24 @@ final class PluginTests: XCTestCase {
               items: []
             };
           },
-          async category() { return { items: [], hasMore: false }; },
+          async category({ id, page }) {
+            return {
+              items: [{ id: id + '-p' + page, title: id + ' page ' + page }],
+              page: page,
+              hasMore: true
+            };
+          },
           async detail({ id }) {
             if (id === 'legacy') return { title: 'Legacy', desc: 'Legacy description', lines: [] };
+            if (id === 'collection') return {
+              title: 'Collection',
+              mode: 'list',
+              items: [
+                { id: 'child-1', title: 'Alpha one' },
+                { id: 'child-2', title: 'Beta two' }
+              ],
+              lines: []
+            };
             return {
               title: 'Rich',
               blocks: [
@@ -241,8 +256,21 @@ final class PluginTests: XCTestCase {
         XCTAssertEqual(provider.categories.map(\.id), ["home", "jrgb"], "an explicit isHome tab must suppress the synthetic 推荐 tab")
         XCTAssertEqual(provider.categories.map(\.title), ["首页", "今日大瓜"])
 
+        let page1 = try await provider.listBoard(
+            SiteCategory(id: "home", title: "首页", path: "home"),
+            prev: HGPage(items: [], hasMore: true),
+            seenIds: []
+        )
+        let page2 = try await provider.listBoard(
+            SiteCategory(id: "home", title: "首页", path: "home"),
+            prev: page1,
+            seenIds: page1.items.map(\.seriesId)
+        )
+        XCTAssertEqual(page2.items.first?.seriesId, "home-p2", "large plugin pages must advance by nextOffset, not 12-item batches")
+
         let rich = try await provider.detail(HGSeries(source: .plugin(id), seriesId: "rich", title: "Rich", cover: ""))
         XCTAssertEqual(rich.blocks.count, 4)
+        XCTAssertTrue(rich.nestedItems.isEmpty, "rich block details must not be treated as nested lists")
         guard rich.blocks.count == 4 else { return }
         guard case .text(let heading, .heading) = rich.blocks[0].content else {
             return XCTFail("first block should be a heading")
@@ -267,7 +295,14 @@ final class PluginTests: XCTestCase {
 
         let legacy = try await provider.detail(HGSeries(source: .plugin(id), seriesId: "legacy", title: "Legacy", cover: ""))
         XCTAssertTrue(legacy.blocks.isEmpty)
+        XCTAssertTrue(legacy.nestedItems.isEmpty, "legacy detail responses must retain the normal detail route")
         XCTAssertEqual(legacy.desc, "Legacy description")
+
+        let collection = try await provider.detail(
+            HGSeries(source: .plugin(id), seriesId: "collection", title: "Collection", cover: "")
+        )
+        XCTAssertEqual(collection.nestedItems.map(\.seriesId), ["child-1", "child-2"])
+        XCTAssertTrue(collection.blocks.isEmpty)
     }
 
     // MARK: host API

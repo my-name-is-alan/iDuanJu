@@ -2348,6 +2348,7 @@ private struct PluginEditorialFeed: View {
     @State private var selectedTabID = ""
     @State private var bootstrapped = false
     @State private var bootstrapError: Error?
+    @State private var reloadToken = 0
     @Environment(\.layoutMetrics) private var layout
     private var gutter: CGFloat { layout.pagePadding }
 
@@ -2386,16 +2387,12 @@ private struct PluginEditorialFeed: View {
     }
 
     private var bootstrapSkeleton: some View {
-        let skelH: CGFloat = layout.tier == .expanded ? 286 : (layout.tier == .medium ? 228 : 177)
         return ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                ShimmerBlock(corner: layout.tier == .compact ? 22 : 24)
-                    .frame(height: skelH)
-                    .padding(.horizontal, gutter)
-                    .padding(.top, layout.useRail ? 10 : 16)
-                HomeCardsSkeleton(landscape: source.isLongVideo).padding(.horizontal, gutter)
-                HomeCardsSkeleton(landscape: source.isLongVideo).padding(.horizontal, gutter)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(0..<6, id: \.self) { _ in PluginSeriesListSkeleton() }
             }
+            .padding(.horizontal, gutter)
+            .padding(.top, 14)
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
@@ -2411,31 +2408,34 @@ private struct PluginEditorialFeed: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if tabs.count > 1 {
-                    SegmentedTabs(items: tabs, selection: selection, label: \.label, idPrefix: "home.sub")
-                        .padding(.horizontal, gutter)
-                        .padding(.top, 8)
+                    Group {
+                        if tabs.count > 4 {
+                            // Category-rich plugins can expose 20+ primary sections. Keep every
+                            // label readable and horizontally scrollable instead of squeezing all
+                            // tabs into equal-width segments.
+                            TextTabStrip(items: tabs, selection: selection, label: \.label)
+                        } else {
+                            SegmentedTabs(items: tabs, selection: selection, label: \.label, idPrefix: "home.sub")
+                        }
+                    }
+                    .padding(.horizontal, gutter)
+                    .padding(.top, 8)
                 }
                 if case .actorRank(let pid) = current {
                     ActorRankList(preferredPluginID: pid)
                         .padding(.vertical, 16)
                 } else {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        if let first = boards.first {
-                            HomeHeroSection(feed: BoardCache.shared.feed(first), board: first).id(first.id)
-                        }
-                        if isPrimary { HomeContinueSection() }
-                        ForEach(Array(boards.enumerated()), id: \.element.id) { n, b in
-                            HomeBoardSection(
-                                feed: BoardCache.shared.feed(b),
-                                board: b,
-                                skip: n == 0 ? HomeHeroSection.count : 0,
-                                landscape: source.isLongVideo
-                            ) {
-                                boards.forEach { BoardCache.shared.feed($0).load(force: true) }
-                            }
-                            .padding(.top, 24)
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ForEach(boards) { board in
+                            PluginEditorialBoardList(
+                                board: board,
+                                showHeading: boards.count > 1,
+                                reloadToken: reloadToken
+                            )
                         }
                     }
+                    .padding(.horizontal, gutter)
+                    .padding(.top, 14)
                 }
             }
             .padding(.bottom, 24)
@@ -2449,7 +2449,7 @@ private struct PluginEditorialFeed: View {
                 await ActorRankStore.shared.selectPlugin(pid)
                 await ActorRankStore.shared.reload()
             } else {
-                boards.forEach { BoardCache.shared.feed($0).load(force: true) }
+                reloadToken &+= 1
             }
         }
     }
@@ -2500,7 +2500,15 @@ private struct DynamicSiteFeed: View {
                     } else if pager.items.isEmpty {
                         DSEmptyState("该分类暂无内容", systemImage: "rectangle.stack", message: "部分采集站的父分类不直接提供资源，请选择动作片、国产剧等具体分类。")
                     } else {
-                        if showHero {
+                        if source.pluginID != nil {
+                            PluginPagedList(
+                                items: pager.items,
+                                hasMore: pager.hasMore,
+                                loading: pager.isLoading,
+                                error: pager.error
+                            ) { pager.loadMore() }
+                            .padding(.top, 4)
+                        } else if showHero {
                             PosterHero(
                                 board: categories.first?.title.nonEmptyOr(source.label) ?? source.label,
                                 picks: Array(pager.items.prefix(HomeHeroSection.count)),
@@ -2509,10 +2517,10 @@ private struct DynamicSiteFeed: View {
                             .padding(.horizontal, layout.pagePadding)
                             .padding(.top, 4)
                         }
-                        if isPrimary && isDefaultTab {
+                        if source.pluginID == nil && isPrimary && isDefaultTab {
                             HomeContinueSection()
                         }
-                        if !gridItems.isEmpty {
+                        if source.pluginID == nil && !gridItems.isEmpty {
                             NumberedGrid(items: gridItems, numbered: false, hasMore: pager.hasMore, loading: pager.isLoading) { pager.loadMore() }
                                 .padding(.top, showHero ? 8 : 0)
                         }
@@ -3456,6 +3464,156 @@ struct HomeShelf: View {
     }
 }
 
+/// Plugin home tabs and plugin board pages use the same information-dense single-column row as
+/// second-level collections. The row route remains `Route.series`; `detail()` decides the next UI.
+private struct PluginSeriesRow: View {
+    let item: HGSeries
+
+    var body: some View {
+        NavigationLink(value: Route.series(item)) {
+            HStack(spacing: 12) {
+                CoverView(
+                    url: item.cover,
+                    corner: 11,
+                    maxPixelSize: CoverPixels.wide,
+                    fallback: item.cover
+                )
+                .frame(width: 126, height: 78)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(item.title)
+                        .dsFont(14.5, .semibold, relativeTo: .subheadline)
+                        .foregroundStyle(STVTheme.text)
+                        .lineLimit(2)
+                    let subtitle = item.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let meta = subtitle.isEmpty ? Fmt.meta(item) : subtitle
+                    if !meta.isEmpty {
+                        Text(meta)
+                            .dsFont(11.5, relativeTo: .caption)
+                            .foregroundStyle(STVTheme.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(STVTheme.tertiary)
+            }
+            .padding(10)
+            .background(STVTheme.glass, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(STVTheme.hairline, lineWidth: 0.6)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale(scale: 0.985))
+        .accessibilityIdentifier("home.plugin.row.\(item.seriesId)")
+    }
+}
+
+private struct PluginSeriesListSkeleton: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            ShimmerBlock(corner: 11).frame(width: 126, height: 78)
+            VStack(alignment: .leading, spacing: 8) {
+                ShimmerBlock(corner: 5).frame(height: 13)
+                ShimmerBlock(corner: 5).frame(width: 130, height: 10)
+            }
+        }
+        .padding(10)
+        .background(STVTheme.glass, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+private struct PluginPagedList: View {
+    let items: [HGSeries]
+    let hasMore: Bool
+    let loading: Bool
+    let error: Error?
+    let loadMore: () -> Void
+    @Environment(\.layoutMetrics) private var layout
+
+    var body: some View {
+        LazyVStack(spacing: 10) {
+            ForEach(items) { PluginSeriesRow(item: $0) }
+            if loading {
+                PluginSeriesListSkeleton()
+            } else if let error {
+                Button(action: loadMore) {
+                    Text("加载失败，点击重试")
+                        .dsFont(12.5, .medium, relativeTo: .footnote)
+                        .foregroundStyle(STVTheme.secondary)
+                        .padding(.vertical, 12)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(String(describing: error))
+            } else if hasMore {
+                Color.clear
+                    .frame(height: 1)
+                    .onAppear(perform: loadMore)
+            }
+        }
+        .padding(.horizontal, layout.pagePadding)
+    }
+}
+
+/// One board inside a grouped plugin tab. Groups usually contain one board, so the tab itself
+/// supplies the title; multi-board groups retain restrained section headings.
+private struct PluginEditorialBoardList: View {
+    @StateObject private var pager = Pager()
+    let board: BoardSpec
+    let showHeading: Bool
+    let reloadToken: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if showHeading {
+                DSSectionHeader(title: board.title, inset: 0) {
+                    NavigationLink(value: Route.board(board)) { MoreLabel() }
+                }
+                .padding(.horizontal, 4)
+            }
+            if pager.items.isEmpty {
+                if let error = pager.error {
+                    ErrorStateView(error: error) { reload() }
+                } else if pager.isLoading || pager.hasMore {
+                    ForEach(0..<4, id: \.self) { _ in PluginSeriesListSkeleton() }
+                } else {
+                    DSEmptyState("该分类暂无内容", systemImage: "rectangle.stack")
+                }
+            } else {
+                ForEach(pager.items) { PluginSeriesRow(item: $0) }
+                if pager.isLoading {
+                    PluginSeriesListSkeleton()
+                } else if let error = pager.error {
+                    Button { pager.loadMore() } label: {
+                        Text("加载失败，点击重试")
+                            .dsFont(12.5, .medium, relativeTo: .footnote)
+                            .foregroundStyle(STVTheme.secondary)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(String(describing: error))
+                } else if pager.hasMore {
+                    Color.clear
+                        .frame(height: 1)
+                        .onAppear { pager.loadMore() }
+                }
+            }
+        }
+        .task(id: "\(board.id):\(reloadToken)") { reload() }
+    }
+
+    private func reload() {
+        let board = board
+        pager.reset { prev, seen in
+            try await board.fetch(prev, seen)
+        }
+    }
+}
+
 struct HomeBadge: View {
     let text: String
     var body: some View {
@@ -3473,7 +3631,16 @@ struct BoardListView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if let e = pager.error, pager.items.isEmpty { ErrorStateView(error: e) { reload() } }
-                else { NumberedGrid(items: pager.items, numbered: board.isRank, hasMore: pager.hasMore, loading: pager.isLoading) { pager.loadMore() } }
+                else if case .site(let src, _) = board.kind, src.pluginID != nil {
+                    PluginPagedList(
+                        items: pager.items,
+                        hasMore: pager.hasMore,
+                        loading: pager.isLoading,
+                        error: pager.error
+                    ) { pager.loadMore() }
+                } else {
+                    NumberedGrid(items: pager.items, numbered: board.isRank, hasMore: pager.hasMore, loading: pager.isLoading) { pager.loadMore() }
+                }
             }.padding(.vertical, 8)
         }
         .accessibilityIdentifier("screen.board")

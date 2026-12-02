@@ -427,6 +427,9 @@ pub struct MediaDetail {
     /// Ordered text / image / video article blocks. Empty for legacy plugins.
     #[serde(default)]
     pub blocks: Vec<DetailBlock>,
+    /// `mode: "list"` detail responses contain child cards for a second-level collection page.
+    #[serde(default)]
+    pub nested_items: Vec<MediaItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -171,6 +171,9 @@ struct HGSeriesDetail: Hashable {
     var isLive: Bool = false
     /// Ordered rich article blocks (text / image / video). Empty for legacy plugins.
     var blocks: [HGDetailBlock] = []
+    /// A plugin detail response with `mode: "list"` is a second-level collection page.
+    /// Its child cards replace the normal detail body and can recursively open another collection.
+    var nestedItems: [HGSeries] = []
 }
 
 /// A celebrity (actor) from a plugin or catalog source. `pluginID` identifies which plugin owns `id`.

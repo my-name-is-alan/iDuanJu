@@ -37,6 +37,7 @@ class AppController extends ChangeNotifier {
 
   // Overlay Detail & Actor Profile pages (preserves underlying tab scroll position)
   MediaDetail? inspectingDetail;
+  final List<MediaDetail> _detailBackStack = [];
   bool loadingDetail = false;
   String? detailError;
   ActorProfileResult? inspectingActor;
@@ -578,6 +579,7 @@ class AppController extends ChangeNotifier {
         playbackSpeed = rate;
         musicNowPlayingOpen = false;
         inspectingDetail = null;
+        _detailBackStack.clear();
         inspectingActor = null;
         activeTab = NavTab.player;
         notifyListeners();
@@ -1364,6 +1366,13 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    if (_detailBackStack.isNotEmpty) {
+      inspectingDetail = _detailBackStack.removeLast();
+      loadingDetail = false;
+      detailError = null;
+      notifyListeners();
+      return;
+    }
     if (inspectingDetail != null || loadingDetail) {
       inspectingDetail = null;
       loadingDetail = false;
@@ -1388,6 +1397,7 @@ class AppController extends ChangeNotifier {
       musicNowPlayingOpen = false;
     }
     inspectingDetail = null;
+    _detailBackStack.clear();
     inspectingActor = null;
     loadingDetail = false;
     loadingActor = false;
@@ -2573,13 +2583,25 @@ class AppController extends ChangeNotifier {
 
   // ==================== 42:58 Detail & Actor Profile ====================
 
-  Future<void> openDetail(MediaItem item) async {
+  Future<void> openDetail(MediaItem item) => _openDetail(item);
+
+  /// Opens a child returned by a nested collection. The parent detail remains on a small
+  /// in-memory stack so Back returns to the previous list instead of closing the whole overlay.
+  Future<void> openNestedDetail(MediaItem item) => _openDetail(item, pushCurrent: true);
+
+  Future<void> _openDetail(MediaItem item, {bool pushCurrent = false}) async {
     if (core == null) return;
     final isComic = item.kind == 'comic' ||
         plugins.any((p) => p.id == item.pluginId && p.type == 'comic');
     if (isComic) {
       await openComic(item);
       return;
+    }
+    if (pushCurrent && inspectingDetail != null && !loadingDetail) {
+      if (_detailBackStack.length >= 12) _detailBackStack.removeAt(0);
+      _detailBackStack.add(inspectingDetail!);
+    } else if (!pushCurrent) {
+      _detailBackStack.clear();
     }
     inspectingActor = null;
     loadingDetail = true;
@@ -2686,6 +2708,7 @@ class AppController extends ChangeNotifier {
     activeLiveChannelTitle = null;
     activeDetail = synthetic;
     inspectingDetail = null;
+    _detailBackStack.clear();
     inspectingActor = null;
     activeTab = NavTab.player;
     activeLineIndex = 0;
@@ -2735,6 +2758,7 @@ class AppController extends ChangeNotifier {
     activeLiveChannelTitle = null;
     activeDetail = detail;
     inspectingDetail = null;
+    _detailBackStack.clear();
     inspectingActor = null;
     activeTab = NavTab.player;
     final prev = history.where((h) => h.sid == detail.sid).firstOrNull;
@@ -2774,6 +2798,7 @@ class AppController extends ChangeNotifier {
     verticalDramaMode = isShort;
     activeLiveChannelTitle = null;
     inspectingDetail = null;
+    _detailBackStack.clear();
     inspectingActor = null;
     // Immediately replace activeDetail with a lightweight shell for the new item so the stage
     // shows Drama B's title & cover curtain instead of Drama A's title/frame while fetching detail!
@@ -3066,6 +3091,7 @@ class AppController extends ChangeNotifier {
     );
     activeLiveChannelTitle = null;
     inspectingDetail = null;
+    _detailBackStack.clear();
     activeTab = NavTab.player;
     _activeStreamUrl = Uri.file(path).toString();
     _activeStreamHeaders = const {};
@@ -3255,6 +3281,7 @@ class AppController extends ChangeNotifier {
     if (core == null) return;
     if (activeTab != NavTab.comic) _returnTab = activeTab;
     inspectingDetail = null;
+    _detailBackStack.clear();
     comicImmersive = false;
     activeTab = NavTab.comic;
     // Reuse already-loaded comic instantly when clicking back into the same book

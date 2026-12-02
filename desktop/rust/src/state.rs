@@ -2042,6 +2042,11 @@ impl CoreEngine {
             raw.get("coverTransform"),
         );
         let blocks = self.parse_detail_blocks(&plugin, raw.get("blocks"));
+        let nested_items = if raw.get("mode").and_then(|v| v.as_str()) == Some("list") {
+            self.normalize_media_items(raw.get("items"), &plugin)
+        } else {
+            Vec::new()
+        };
 
         Ok(json!(MediaDetail {
             id: id.to_string(),
@@ -2063,6 +2068,7 @@ impl CoreEngine {
             lines,
             chapters,
             blocks,
+            nested_items,
         }))
     }
 

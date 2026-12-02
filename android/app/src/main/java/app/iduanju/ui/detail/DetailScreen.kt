@@ -153,6 +153,10 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
         }
     }
     val eps = remember(d, lineIndex) { d?.let { dd -> dd.lines.getOrNull(lineIndex)?.episodes?.takeIf { it.isNotEmpty() } ?: dd.episodes }.orEmpty() }
+    if (d?.nestedItems?.isNotEmpty() == true) {
+        PluginNestedListPage(d!!, onBack, onOpenSeries)
+        return
+    }
     val picker = remember(seriesId) { EpisodePickerState() }
     LaunchedEffect(eps, epGroupSize) {
         picker.group = EpisodeGroups.ranges(eps.size, epGroupSize).indexOfFirst { resume != null && resume.episodeIndex in it }.coerceAtLeast(0)
@@ -261,14 +265,12 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                                 ).joinToString(" · ")
                                 if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 13.5.sp)
                                 InlineStatsRow(dd)
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (dd.blocks.isEmpty()) {
+                                if (dd.blocks.isEmpty()) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                         PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp) { play(seriesId, startEp) }
-                                    } else {
-                                        Spacer(Modifier.weight(1f))
+                                        Heart(seriesId, dd, 48.dp)
+                                        ShareButton(dd.title, 48.dp)
                                     }
-                                    Heart(seriesId, dd, 48.dp)
-                                    ShareButton(dd.title, 48.dp)
                                 }
                             }
                             Column(
@@ -317,23 +319,33 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                             startEp = startEp,
                             onPlay = play,
                         )
-                        if (dd.desc.isNotEmpty()) {
-                            Intro(dd.desc, horizontalPadding = 24.dp, topPadding = 20.dp, collapsedLines = 4)
+                        if (dd.blocks.isNotEmpty()) {
+                            RichDetailBlocks(
+                                blocks = dd.blocks,
+                                source = dd.source,
+                                seriesId = dd.seriesId,
+                                articleTitle = dd.title,
+                                articleCover = dd.cover,
+                            )
+                        } else {
+                            if (dd.desc.isNotEmpty()) {
+                                Intro(dd.desc, horizontalPadding = 24.dp, topPadding = 20.dp, collapsedLines = 4)
+                            }
+                            EpisodeSection(
+                                d = dd,
+                                sid = seriesId,
+                                resume = resume,
+                                eps = eps,
+                                lineIndex = lineIndex,
+                                onLine = selectLine,
+                                picker = picker,
+                                onPlay = play,
+                                onOpenAllEpisodes = { episodeDrawerOpen = true },
+                                inset = 24.dp,
+                                epCols = 10,
+                                groupSize = epGroupSize,
+                            )
                         }
-                        EpisodeSection(
-                            d = dd,
-                            sid = seriesId,
-                            resume = resume,
-                            eps = eps,
-                            lineIndex = lineIndex,
-                            onLine = selectLine,
-                            picker = picker,
-                            onPlay = play,
-                            onOpenAllEpisodes = { episodeDrawerOpen = true },
-                            inset = 24.dp,
-                            epCols = 10,
-                            groupSize = epGroupSize,
-                        )
                         if (dd.relatedSeries.size > 1) {
                             RelatedShelf(dd.relatedSeries, dd.seriesId, onOpenSeries, inset = 24.dp, cardWidth = 128.dp)
                         }
@@ -400,12 +412,17 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                         onClick = onBack,
                     )
                 },
+                trailing = {
+                    d?.takeIf { it.blocks.isNotEmpty() }?.let {
+                        Heart(seriesId, it, 36.dp, floating = true)
+                    }
+                },
             )
         }
 
         // Smooth floating bottom play bar once primary CTA scrolls out of view (phone only)
         AnimatedVisibility(
-            !isTabletLayout && eps.isNotEmpty() && actionsOut,
+            !isTabletLayout && d?.blocks?.isEmpty() == true && eps.isNotEmpty() && actionsOut,
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 6.dp),
             enter = slideInVertically(DS.panel()) { it } + fadeIn(),
             exit = slideOutVertically(DS.panel()) { it } + fadeOut(),
@@ -466,6 +483,90 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                 ) { idx ->
                     episodeDrawerOpen = false
                     play(seriesId, eps[idx].ep)
+                }
+            }
+        }
+    }
+}
+
+/** A curated archive page from a plugin detail response. Child cards recursively use the same route. */
+@Composable
+private fun PluginNestedListPage(
+    d: HGSeriesDetail,
+    onBack: () -> Unit,
+    onOpenSeries: (String) -> Unit,
+) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val metrics = LocalLayoutMetrics.current
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    app.iduanju.ui.profile.SubPage(
+        d.title,
+        onBack,
+        { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 4 },
+    ) { top ->
+        androidx.compose.foundation.lazy.LazyColumn(
+            state = list,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = metrics.pagePadding,
+                end = metrics.pagePadding,
+                top = top + 12.dp,
+                bottom = bottom + 28.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "collection.header") {
+                Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (d.source.isNotBlank()) DSStatus(d.source, StatusTone.Accent)
+                        Spacer(Modifier.weight(1f))
+                        Text("共 ${d.nestedItems.size} 篇", color = IdjThemeColors.tertiary, fontSize = 12.sp)
+                    }
+                    Text(d.title, color = IdjThemeColors.text, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 30.sp)
+                    if (d.desc.isNotBlank()) {
+                        Text(
+                            d.desc,
+                            color = IdjThemeColors.secondary,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            items(d.nestedItems, key = { it.seriesId }) { item ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(IdjThemeColors.glass)
+                        .border(0.6.dp, IdjThemeColors.hairline, RoundedCornerShape(14.dp))
+                        .clickable { onOpenSeries(item.seriesId) }
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PosterArt(item.cover, Modifier.width(126.dp).height(78.dp), corner = 11.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            item.title,
+                            color = IdjThemeColors.text,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 19.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        item.subtitle?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, color = IdjThemeColors.tertiary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = IdjThemeColors.tertiary,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }
@@ -789,18 +890,16 @@ private fun TabletPortraitHero(
                     }
                 }
 
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (d.blocks.isEmpty()) {
+                if (d.blocks.isEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         PrimaryPlayButton(playTitle, resumeFraction, d.episodes.isNotEmpty(), Modifier.weight(1f), height = 50.dp) { onPlay(sid, startEp) }
-                    } else {
-                        Spacer(Modifier.weight(1f))
+                        Heart(sid, d, 50.dp)
+                        ShareButton(d.title, 50.dp)
                     }
-                    Heart(sid, d, 50.dp)
-                    ShareButton(d.title, 50.dp)
                 }
             }
         }
@@ -844,19 +943,13 @@ private fun DetailBody(
     val c = IdjThemeColors
     val go = app.iduanju.ui.LocalNavigate.current
 
-    if (showActions) {
+    if (showActions && d.blocks.isEmpty()) {
         Row(
             Modifier.padding(horizontal = 20.dp).padding(top = 14.dp).onGloballyPositioned { onActions(it.boundsInRoot().bottom) },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (d.blocks.isEmpty()) {
-                PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp) { onPlay(sid, startEp) }
-            } else {
-                // Rich content has no top Play CTA; preserve the favorite action while aligning
-                // the compact action cluster to the trailing edge.
-                Spacer(Modifier.weight(1f))
-            }
+            PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp) { onPlay(sid, startEp) }
             Heart(sid, d, 48.dp)
             ShareButton(d.title, 48.dp)
         }
@@ -904,8 +997,10 @@ private fun DetailBody(
     )
     else if (d.desc.isNotEmpty()) Intro(d.desc)
 
-    val epCols = when (LocalLayoutMetrics.current.tier) { SizeTier.Compact -> 6; SizeTier.Medium -> 8; SizeTier.Expanded -> 10 }
-    EpisodeSection(d, sid, resume, eps, lineIndex, onLine, picker, onPlay, onOpenAllEpisodes, inset = 20.dp, epCols = epCols, groupSize = 30)
+    if (d.blocks.isEmpty()) {
+        val epCols = when (LocalLayoutMetrics.current.tier) { SizeTier.Compact -> 6; SizeTier.Medium -> 8; SizeTier.Expanded -> 10 }
+        EpisodeSection(d, sid, resume, eps, lineIndex, onLine, picker, onPlay, onOpenAllEpisodes, inset = 20.dp, epCols = epCols, groupSize = 30)
+    }
     if (d.relatedSeries.size > 1) RelatedShelf(d.relatedSeries, d.seriesId, onOpenSeries)
     if (d.cast.isNotEmpty()) CastShelf(d.cast, seriesId = sid, inset = 20.dp)
 }

@@ -61,6 +61,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final c = context.idj;
     final ctrl = widget.ctrl;
     final sources = ctrl.videoSources;
+    final activeIsPlugin = ctrl.activeSourceId != null &&
+        ctrl.visiblePlugins.any((p) => p.id == ctrl.activeSourceId);
 
     if (sources.isEmpty) {
       if (ctrl.allVideoSources.isNotEmpty) {
@@ -86,10 +88,14 @@ class _HomeScreenState extends State<HomeScreen> {
         return CustomScrollView(
           controller: _scrollCtrl,
           slivers: [
-            // Full-bleed Ambient Cinema Hero Stage + Crisp Native-Ratio Portrait Poster Deck
-            SliverToBoxAdapter(
-              child: _buildHero(context, c, ctrl, heroPicks, safeHeroIdx, box.maxWidth),
-            ),
+            // Plugin category tabs are standard single-column list pages. The editorial hero and
+            // poster wall stay exclusive to built-in/CMS sources so existing layouts are unchanged.
+            if (!activeIsPlugin)
+              SliverToBoxAdapter(
+                child: _buildHero(context, c, ctrl, heroPicks, safeHeroIdx, box.maxWidth),
+              )
+            else
+              const SliverToBoxAdapter(child: SizedBox(height: 68)),
 
             // Active Folder Secondary Member Strip (Remembers Last Active Source + Right-Click Member Menu)
             if (folderItem != null && folderItem.members.isNotEmpty)
@@ -282,7 +288,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
 
             // Continue Watching strip
-            if (ctrl.history.isNotEmpty)
+            if (!activeIsPlugin && ctrl.history.isNotEmpty)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(92, 22, 32, 8),
@@ -341,6 +347,19 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
 
             if (ctrl.loadingHome)
+              if (activeIsPlugin)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(92, 0, 32, 48),
+                    child: Column(
+                      children: List.generate(6, (_) => const Padding(
+                        padding: EdgeInsets.only(bottom: 10),
+                        child: _PluginListRowSkeleton(),
+                      )),
+                    ),
+                  ),
+                )
+              else
               SliverToBoxAdapter(
                 child: YMPosterGridSkeleton(
                   columns: cols,
@@ -381,25 +400,38 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               )
             else ...[
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(92, 0, 32, 24),
-                sliver: SliverGrid(
-                  delegate: SliverChildBuilderDelegate(
-                    (_, i) => MediaPosterCard(
+              if (activeIsPlugin)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(92, 0, 32, 24),
+                  sliver: SliverList.separated(
+                    itemCount: ctrl.homeItems.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (_, i) => _PluginListRow(
                       item: ctrl.homeItems[i],
-                      rank: isRankBoard ? (ctrl.homeItems[i].rank ?? (i + 1)) : null,
                       onTap: () => ctrl.openDetail(ctrl.homeItems[i]),
                     ),
-                    childCount: ctrl.homeItems.length,
                   ),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: cols,
-                    crossAxisSpacing: 16,
-                    mainAxisSpacing: 22,
-                    childAspectRatio: 0.57,
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(92, 0, 32, 24),
+                  sliver: SliverGrid(
+                    delegate: SliverChildBuilderDelegate(
+                      (_, i) => MediaPosterCard(
+                        item: ctrl.homeItems[i],
+                        rank: isRankBoard ? (ctrl.homeItems[i].rank ?? (i + 1)) : null,
+                        onTap: () => ctrl.openDetail(ctrl.homeItems[i]),
+                      ),
+                      childCount: ctrl.homeItems.length,
+                    ),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: cols,
+                      crossAxisSpacing: 16,
+                      mainAxisSpacing: 22,
+                      childAspectRatio: 0.57,
+                    ),
                   ),
                 ),
-              ),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(92, 4, 32, 108),
@@ -974,6 +1006,121 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// One plugin-provided category row. The target remains `detail()` so the plugin can return
+/// either ordinary content or another list.
+class _PluginListRow extends StatelessWidget {
+  final MediaItem item;
+  final VoidCallback onTap;
+  const _PluginListRow({required this.item, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.idj;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: c.hairline, width: 0.6),
+          ),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(11),
+                child: SizedBox(
+                  width: 126,
+                  height: 78,
+                  child: item.cover.isNotEmpty
+                      ? Image.network(
+                          item.cover,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
+                            color: c.surface,
+                            alignment: Alignment.center,
+                            child: Icon(Icons.movie_outlined, color: c.tertiary, size: 24),
+                          ),
+                        )
+                      : Container(
+                          color: c.surface,
+                          alignment: Alignment.center,
+                          child: Icon(Icons.movie_outlined, color: c.tertiary, size: 24),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.text, fontSize: 14.5, height: 1.3, fontWeight: FontWeight.w600),
+                    ),
+                    if (item.subtitle != null && item.subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        item.subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: c.tertiary, fontSize: 11.5),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Icon(Icons.chevron_right_rounded, color: c.tertiary, size: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PluginListRowSkeleton extends StatelessWidget {
+  const _PluginListRowSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.idj;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.hairline, width: 0.6),
+      ),
+      child: Row(
+        children: [
+          Container(width: 126, height: 78, decoration: BoxDecoration(color: c.elevated, borderRadius: BorderRadius.circular(11))),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(height: 13, decoration: BoxDecoration(color: c.elevated, borderRadius: BorderRadius.circular(5))),
+                const SizedBox(height: 8),
+                FractionallySizedBox(
+                  widthFactor: 0.55,
+                  alignment: Alignment.centerLeft,
+                  child: Container(height: 10, decoration: BoxDecoration(color: c.elevated, borderRadius: BorderRadius.circular(5))),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

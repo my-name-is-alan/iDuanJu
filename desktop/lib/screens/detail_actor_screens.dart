@@ -363,6 +363,130 @@ class RichDetailBlocksView extends StatelessWidget {
   }
 }
 
+/// Second-level collection returned by a plugin's `detail()` response (`mode: "list"`).
+/// Opening a child uses the ordinary detail route, so arbitrary nesting works without a new route.
+class PluginNestedListPage extends StatelessWidget {
+  final AppController ctrl;
+  final MediaDetail detail;
+  const PluginNestedListPage({super.key, required this.ctrl, required this.detail});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.idj;
+    return Container(
+      color: c.bg,
+      padding: const EdgeInsets.fromLTRB(92, 56, 32, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              YMControlSurface(
+                radius: 999,
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                onTap: ctrl.closeOverlays,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.arrow_back_rounded, size: 16, color: c.text),
+                    const SizedBox(width: 6),
+                    Text('返回', style: TextStyle(color: c.text, fontSize: 13, fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+              const Spacer(),
+              Text('共 ${detail.nestedItems.length} 篇', style: TextStyle(color: c.secondary, fontSize: 12.5)),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Text(detail.title, style: TextStyle(color: c.text, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.4)),
+          if (detail.desc.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(detail.desc, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.secondary, fontSize: 13, height: 1.5)),
+          ],
+          const SizedBox(height: 18),
+          Expanded(
+            child: ListView.separated(
+              padding: const EdgeInsets.only(bottom: 40),
+              itemCount: detail.nestedItems.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (context, i) {
+                final item = detail.nestedItems[i];
+                return MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () => ctrl.openNestedDetail(item),
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: c.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: c.hairline, width: 0.6),
+                      ),
+                      child: Row(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(11),
+                            child: SizedBox(
+                              width: 126,
+                              height: 78,
+                              child: item.cover.isNotEmpty
+                                  ? Image.network(
+                                      item.cover,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => Container(
+                                        color: c.surface,
+                                        alignment: Alignment.center,
+                                        child: Icon(Icons.movie_outlined, color: c.tertiary, size: 24),
+                                      ),
+                                    )
+                                  : Container(
+                                      color: c.surface,
+                                      alignment: Alignment.center,
+                                      child: Icon(Icons.movie_outlined, color: c.tertiary, size: 24),
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: c.text, fontSize: 14.5, height: 1.3, fontWeight: FontWeight.w600),
+                                ),
+                                if (item.subtitle != null && item.subtitle!.isNotEmpty) ...[
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    item.subtitle!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: c.tertiary, fontSize: 11.5),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Icon(Icons.chevron_right_rounded, color: c.tertiary, size: 20),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 42:58 Cinema Detail Page matching Direction 1 Obsidian Doodle & STV/Views/DramaDetailView.swift.
 class DramaDetailScreen extends StatefulWidget {
   final AppController ctrl;
@@ -383,6 +507,7 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
     final ctrl = widget.ctrl;
     final detail = ctrl.inspectingDetail;
     if (detail == null) return const SizedBox.shrink();
+    if (detail.nestedItems.isNotEmpty) return PluginNestedListPage(ctrl: ctrl, detail: detail);
 
     final lines = detail.lines;
     final safeLine = _selectedLine < lines.length ? _selectedLine : 0;
@@ -462,7 +587,22 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
                     if (ctrl.loadingDetail)
                       const YMCrayonWave(active: true, width: 20, height: 10),
                     const Spacer(),
-                    if (detail.episodeLabel.isNotEmpty)
+                    if (detail.blocks.isNotEmpty) ...[
+                      YMControlSurface(
+                        circle: true,
+                        width: 36,
+                        height: 36,
+                        tooltip: isFav ? '取消收藏' : '加入收藏',
+                        onTap: () => ctrl.toggleFavorite(detail),
+                        child: Icon(
+                          isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                          color: isFav ? c.favorite : c.text,
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    if (detail.blocks.isEmpty && detail.episodeLabel.isNotEmpty)
                       Text(
                         detail.episodeLabel,
                         style: TextStyle(color: c.secondary, fontSize: 12.5, fontFamily: IdjFonts.mono, fontFamilyFallback: IdjFonts.monoFallback),
@@ -502,9 +642,9 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
                                 ),
                               ),
                               const SizedBox(height: 18),
-                              Row(
-                                children: [
-                                  if (detail.blocks.isEmpty) ...[
+                              if (detail.blocks.isEmpty)
+                                Row(
+                                  children: [
                                     Expanded(
                                       child: MouseRegion(
                                         cursor: SystemMouseCursors.click,
@@ -562,22 +702,20 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
                                       ),
                                     ),
                                     const SizedBox(width: 10),
-                                  ],
-                                  if (detail.blocks.isNotEmpty) const Spacer(),
-                                  YMControlSurface(
-                                    circle: true,
-                                    width: 46,
-                                    height: 46,
-                                    tooltip: isFav ? '取消收藏' : '加入收藏',
-                                    onTap: () => ctrl.toggleFavorite(detail),
-                                    child: Icon(
-                                      isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                      color: isFav ? c.favorite : c.text,
-                                      size: 20,
+                                    YMControlSurface(
+                                      circle: true,
+                                      width: 46,
+                                      height: 46,
+                                      tooltip: isFav ? '取消收藏' : '加入收藏',
+                                      onTap: () => ctrl.toggleFavorite(detail),
+                                      child: Icon(
+                                        isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                                        color: isFav ? c.favorite : c.text,
+                                        size: 20,
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
+                                  ],
+                                ),
                               const SizedBox(height: 16),
                               // Inline Metrics Row
                               Wrap(
@@ -820,7 +958,9 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
                             ],
 
                             // Play Lines & Grouped Episode Matrix
-                            if (ctrl.loadingDetail && lines.isEmpty)
+                            if (detail.blocks.isNotEmpty)
+                              const SizedBox.shrink()
+                            else if (ctrl.loadingDetail && lines.isEmpty)
                               const YMDetailBodySkeleton()
                             else if (lines.isNotEmpty) ...[
                               const SizedBox(height: 24),

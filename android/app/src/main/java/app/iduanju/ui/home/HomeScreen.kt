@@ -2202,6 +2202,44 @@ private sealed interface PluginSubTab {
     }
 }
 
+@Stable
+private class PluginBoardPager(val board: BoardSpec.Plugin) {
+    var items by mutableStateOf<List<HGSeries>>(emptyList())
+    var page by mutableIntStateOf(0)
+    var hasMore by mutableStateOf(true)
+    var loading by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+
+    fun reset() {
+        items = emptyList()
+        page = 0
+        hasMore = true
+        loading = false
+        error = null
+    }
+
+    suspend fun loadMore() {
+        if (loading || !hasMore) return
+        loading = true
+        error = null
+        try {
+            val next = page + 1
+            val p = withContext(Dispatchers.IO) { board.fetch(page = next) }
+            val seen = items.mapTo(HashSet()) { it.seriesId }
+            val fresh = p.items.filter { seen.add(it.seriesId) }
+            items = items + fresh
+            page = next
+            hasMore = p.hasMore && fresh.isNotEmpty()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = (e as? app.iduanju.core.plugin.PluginException)?.friendly ?: (e.message ?: "加载失败")
+        } finally {
+            loading = false
+        }
+    }
+}
+
 internal object PluginEditorialCache {
     val categories = mutableStateMapOf<String, List<app.iduanju.core.cms.CMSCategory>>()
     val selectedTab = mutableStateMapOf<String, Int>()
@@ -2316,7 +2354,19 @@ private fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, on
     ReportScrolled(list)
 
     val subTabs: @Composable (Modifier) -> Unit = { m ->
-        SegmentedTabs(tabs, active, { it.label }, { PluginEditorialCache.selectedTab[p.id] = tabs.indexOf(it).coerceAtLeast(0) }, m)
+        if (tabs.size > 4) {
+            // Source-provided top-level columns can be numerous. Use a horizontally scrolling
+            // chip row so long Chinese labels never get compressed into vertical fragments.
+            ChipRow(
+                tabs,
+                active,
+                { it.label },
+                { PluginEditorialCache.selectedTab[p.id] = tabs.indexOf(it).coerceAtLeast(0) },
+                modifier = m,
+            )
+        } else {
+            SegmentedTabs(tabs, active, { it.label }, { PluginEditorialCache.selectedTab[p.id] = tabs.indexOf(it).coerceAtLeast(0) }, m)
+        }
     }
 
     if (active is PluginSubTab.ActorRank) {
@@ -2327,25 +2377,63 @@ private fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, on
     }
 
     val boards = (active as PluginSubTab.Group).boards
-    LaunchedEffect(p.id, active.id) { boards.firstOrNull()?.let { BoardCache.load(it) } }
+    val boardPagers = remember(active.id) { boards.map { PluginBoardPager(it) } }
+    LaunchedEffect(active.id) { boardPagers.forEach { if (it.items.isEmpty()) it.loadMore() } }
     val metrics = LocalLayoutMetrics.current
-    val library = IdjApp.instance.library
-    val watching by remember { derivedStateOf { library.continueWatching.take(10) } }
+    val go = app.iduanju.ui.LocalNavigate.current
     var refreshing by remember(p.id, active.id) { mutableStateOf(false) }
 
     GlassPullToRefresh(refreshing, {
         if (!refreshing) scope.launch {
             refreshing = true
-            try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
+            try {
+                boardPagers.forEach { it.reset(); it.loadMore() }
+            } finally { refreshing = false }
         }
     }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset() + 16.dp)) {
             if (tabs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
-            item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
-            if (isPrimary && watching.isNotEmpty()) item("watching", "watching") {
-                Box(Modifier.padding(top = 24.dp)) { ContinueRow(watching, onOpen) }
+            boardPagers.forEach { pager ->
+                val board = pager.board
+                if (boards.size > 1) {
+                    item("heading:${board.id}", "heading") {
+                        SectionHeader2(board.title, inset = metrics.pagePadding) {
+                            MoreLink { go(board.route) }
+                        }
+                    }
+                }
+                when {
+                    pager.items.isEmpty() && pager.error != null -> item("error:${board.id}", "error") {
+                        ErrorState("加载失败", note = pager.error) {
+                            scope.launch { pager.loadMore() }
+                        }
+                    }
+                    pager.items.isEmpty() -> items(5, key = { "skeleton:${board.id}:$it" }, contentType = { "skeleton" }) {
+                        PluginListRowSkeleton()
+                    }
+                    else -> {
+                        items(pager.items, key = { "${board.id}:${it.seriesId}" }, contentType = { "plugin-row" }) {
+                            PluginListRow(it, onOpen)
+                        }
+                        item("paging:${board.id}", "paging") {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                when {
+                                    pager.loading -> GlassSpinner(size = 22.dp)
+                                    pager.error != null -> GlassTextButton(
+                                        pager.error + " · 点击重试",
+                                        color = IdjThemeColors.secondary,
+                                        fontSize = 13.sp,
+                                    ) { scope.launch { pager.loadMore() } }
+                                    pager.hasMore -> {
+                                        LaunchedEffect(pager.items.size, pager.hasMore) { pager.loadMore() }
+                                    }
+                                    else -> Text("没有更多了", color = IdjThemeColors.tertiary, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
         }
     }
 }
@@ -2661,6 +2749,61 @@ private fun BoardShelf(b: BoardSpec, first: Boolean, onOpen: (String) -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Plugin-provided category pages are standard one-row lists; route resolution stays in detail(). */
+@Composable
+internal fun PluginListRow(s: HGSeries, onOpen: (String) -> Unit) {
+    val c = IdjThemeColors
+    Row(
+        Modifier.padding(horizontal = LocalLayoutMetrics.current.pagePadding)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(c.glass)
+            .border(0.6.dp, c.hairline, RoundedCornerShape(14.dp))
+            .clickable { onOpen(s.seriesId) }
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        PosterArt(s.cover, Modifier.width(126.dp).height(78.dp), corner = 11.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(
+                s.title,
+                color = c.text,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 19.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val meta = s.subtitle?.takeIf { it.isNotBlank() } ?: HomeFmt.meta(s)
+            if (meta.isNotBlank()) {
+                Text(meta, color = c.tertiary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = c.tertiary,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+internal fun PluginListRowSkeleton() {
+    Row(
+        Modifier.padding(horizontal = LocalLayoutMetrics.current.pagePadding).fillMaxWidth().padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SkeletonBlock(Modifier.width(126.dp).height(78.dp), 11.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SkeletonBlock(Modifier.fillMaxWidth().height(13.dp), 5.dp)
+            SkeletonBlock(Modifier.fillMaxWidth(0.55f).height(10.dp), 5.dp)
         }
     }
 }

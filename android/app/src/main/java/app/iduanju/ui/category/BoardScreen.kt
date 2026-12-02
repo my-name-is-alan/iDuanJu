@@ -1,6 +1,9 @@
 package app.iduanju.ui.category
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed as listItemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
@@ -24,6 +27,8 @@ import app.iduanju.ui.components.GlassTextButton
 import app.iduanju.ui.components.LocalLayoutMetrics
 import app.iduanju.ui.components.PosterSkeleton
 import app.iduanju.ui.home.BoardSpec
+import app.iduanju.ui.home.PluginListRow
+import app.iduanju.ui.home.PluginListRowSkeleton
 import app.iduanju.ui.profile.SubPage
 import app.iduanju.ui.theme.IdjThemeColors
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +45,7 @@ class BoardState : ViewModel() {
     val loading = mutableStateOf(false)
     val err = mutableStateOf<String?>(null)
     val grid = LazyGridState()
+    val list = LazyListState()
 }
 
 /** iOS BoardListView: the full board behind a home section's 「全部」 (numbered grid, paged). */
@@ -74,27 +80,65 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
     }
     LaunchedEffect(board.id) { if (items.isEmpty()) load() }
     val grid = vm.grid
+    val list = vm.list
     LaunchedEffect(grid) {
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { last -> if (hasMore && !loading && err == null && last >= items.size - 3) load() }
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { last -> if (hasMore && !loading && err == null && last >= items.size - 3) load() }
     }
 
     val cols = LocalLayoutMetrics.current.posterCols
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
-    SubPage(board.title, onBack, { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 4 }) { top ->
-        LazyVerticalGrid(GridCells.Fixed(cols), Modifier.fillMaxSize(), state = grid,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top + 8.dp, bottom = bottom + 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-            itemsIndexed(items, key = { _, s -> s.seriesId }, contentType = { _, _ -> "poster" }) { i, s -> NumberedPosterCell(s, if (board.isRank) i + 1 else null, onOpenDetail) }
-            if (items.isEmpty()) {
-                if (err != null) item("error", full, "state") { ErrorState("加载失败", note = err) { load() } }
-                else items(cols * 4, key = { "skeleton$it" }, contentType = { "skeleton" }) { PosterSkeleton(Modifier.padding(bottom = 16.dp)) }
-            } else item("footer", full, "footer") {
-                Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                    when {
-                        loading -> GlassSpinner(size = 24.dp)
-                        err != null -> GlassTextButton("$err · 点击重试", color = c.secondary, fontSize = 13.sp) { load() }
-                        !hasMore -> Text("没有更多了", color = c.tertiary, fontSize = 12.sp)
+    val pillParent = if (board is BoardSpec.Plugin) list else grid
+    val pinned by remember(pillParent) {
+        derivedStateOf {
+            when (val s = pillParent) {
+                is LazyListState -> s.firstVisibleItemIndex > 0 || s.firstVisibleItemScrollOffset > 4
+                is LazyGridState -> s.firstVisibleItemIndex > 0 || s.firstVisibleItemScrollOffset > 4
+                else -> false
+            }
+        }
+    }
+    SubPage(board.title, onBack, { pinned }) { top ->
+        if (board is BoardSpec.Plugin) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = list,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top + 8.dp, bottom = bottom + 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                listItemsIndexed(items, key = { _, s -> s.seriesId }) { _, s -> PluginListRow(s, onOpenDetail) }
+                if (items.isEmpty()) {
+                    if (err != null) item("error") { ErrorState("加载失败", note = err) { load() } }
+                    else items(5, key = { "skeleton$it" }) { PluginListRowSkeleton() }
+                } else item("footer") {
+                    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                        when {
+                            loading -> GlassSpinner(size = 24.dp)
+                            err != null -> GlassTextButton("$err · 点击重试", color = c.secondary, fontSize = 13.sp) { load() }
+                            hasMore -> LaunchedEffect(items.size, hasMore) { load() }
+                            else -> Text("没有更多了", color = c.tertiary, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyVerticalGrid(GridCells.Fixed(cols), Modifier.fillMaxSize(), state = grid,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top + 8.dp, bottom = bottom + 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                itemsIndexed(items, key = { _, s -> s.seriesId }, contentType = { _, _ -> "poster" }) { i, s -> NumberedPosterCell(s, if (board.isRank) i + 1 else null, onOpenDetail) }
+                if (items.isEmpty()) {
+                    if (err != null) item("error", full, "state") { ErrorState("加载失败", note = err) { load() } }
+                    else items(cols * 4, key = { "skeleton$it" }, contentType = { "skeleton" }) { PosterSkeleton(Modifier.padding(bottom = 16.dp)) }
+                } else item("footer", full, "footer") {
+                    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                        when {
+                            loading -> GlassSpinner(size = 24.dp)
+                            err != null -> GlassTextButton("$err · 点击重试", color = c.secondary, fontSize = 13.sp) { load() }
+                            !hasMore -> Text("没有更多了", color = c.tertiary, fontSize = 12.sp)
+                        }
                     }
                 }
             }
