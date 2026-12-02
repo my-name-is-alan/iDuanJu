@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.BuildConfig
 import app.iduanju.PipHost
+import app.iduanju.core.hongguo.HGSeriesDetail
+import app.iduanju.core.hongguo.HGStream
 import app.iduanju.ui.UiEvidence
 import app.iduanju.ui.components.DS
 import app.iduanju.ui.components.LocalLayoutMetrics
@@ -46,13 +48,31 @@ import kotlinx.coroutines.delay
  * and panels and never reads the clock, so playback ticks do not recompose it.
  */
 @Composable
-fun PlayerScreen(seriesId: String, startEp: Int, onBack: () -> Unit, queue: VideoQueueSession? = null, onSwitchSeries: (String) -> Unit = {}) {
+fun PlayerScreen(
+    seriesId: String,
+    startEp: Int,
+    onBack: () -> Unit,
+    queue: VideoQueueSession? = null,
+    onSwitchSeries: (String) -> Unit = {},
+    initialDetail: HGSeriesDetail? = null,
+    directStream: HGStream? = null,
+) {
     // The player is dark in both themes.
-    IdjTheme(dark = true) { PlayerContent(seriesId, startEp, onBack, queue, onSwitchSeries) }
+    IdjTheme(dark = true) {
+        PlayerContent(seriesId, startEp, onBack, queue, onSwitchSeries, initialDetail, directStream)
+    }
 }
 
 @Composable
-private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, queue: VideoQueueSession?, onSwitchSeries: (String) -> Unit) {
+private fun PlayerContent(
+    seriesId: String,
+    startEp: Int,
+    onBack: () -> Unit,
+    queue: VideoQueueSession?,
+    onSwitchSeries: (String) -> Unit,
+    initialDetail: HGSeriesDetail?,
+    directStream: HGStream?,
+) {
     val ctx = LocalContext.current
     val activity = ctx as? Activity
     val scope = rememberCoroutineScope()
@@ -60,7 +80,17 @@ private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, qu
     val dims = remember(metrics) { PlayerDimens(metrics) }
     val inPip by PipHost.isInPip
 
-    val session = remember(seriesId, queue?.player) { PlayerSession(ctx.applicationContext, seriesId, startEp, queue, scope) }
+    val session = remember(seriesId, queue?.player) {
+        PlayerSession(
+            ctx.applicationContext,
+            seriesId,
+            startEp,
+            queue,
+            initialDetail,
+            directStream,
+            scope,
+        )
+    }
     val ui = remember(seriesId) { PlayerUi(ctx.applicationContext) }
     val enhance = remember(session) { EnhanceState(ctx.applicationContext, session) }
     val nextDrama = remember(session) { NextDramaController(ctx.applicationContext, session) }

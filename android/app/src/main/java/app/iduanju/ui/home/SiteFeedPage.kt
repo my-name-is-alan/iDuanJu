@@ -84,7 +84,10 @@ fun PluginFeedPage(p: app.iduanju.plugin.PluginStore.Installed, onOpen: (String)
         try {
             val r = v.list(cat, page)
             if (cat.isEmpty()) v.categories.takeIf { it.isNotEmpty() }?.let { cs ->
-                val list = listOf("" to "推荐") + cs.map { it.id to it.name }
+                // `isHome` means the plugin already supplies its first tab. Old plugins and
+                // category-only plugins keep the synthetic 推荐 tab.
+                val list = (if (cs.any { it.isHome }) emptyList() else listOf("" to "推荐")) +
+                    cs.map { it.id to it.name }
                 FeedGridCache.categories[cacheKey] = list
                 // Never mutate Compose snapshot state from Dispatchers.IO.
                 mainHandler.post { if (cats != list) cats = list }

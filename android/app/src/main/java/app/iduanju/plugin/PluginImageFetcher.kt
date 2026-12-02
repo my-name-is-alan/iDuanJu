@@ -30,17 +30,46 @@ class PluginImageFetcher(private val ref: String, private val options: Options) 
         var bytes: ByteArray? = null
         for (hop in 0..5) {
             check(url)
-            val b = okhttp3.Request.Builder().url(url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
-                .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-            r.headers.forEach { (k, v) -> if (k.lowercase() in app.iduanju.core.plugin.PluginOut.allowedHeaders) b.header(k, v) }
-            http.newCall(b.build()).execute().use { resp ->
-                if (resp.isRedirect) { url = resp.header("Location")?.let { url.resolve(it) } ?: error("跳转地址无效"); return@use }
-                if (!resp.isSuccessful) error("图片 HTTP ${resp.code} · ${url.host}")
-                val len = resp.body?.contentLength() ?: -1; if (len > 30L shl 20) error("图片太大")
-                bytes = resp.body?.bytes()
+            var next: String? = null
+            var lastError: Exception? = null
+            // The upstream CDN occasionally resets TLS or serves a short HTML challenge before
+            // the same URL succeeds. Retry once so one transient edge response does not leave a
+            // permanent failure tile in the article.
+            for (attempt in 0..2) {
+                bytes = null
+                try {
+                    val b = okhttp3.Request.Builder().url(url)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+                        .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                    r.headers.forEach { (k, v) -> if (k.lowercase() in app.iduanju.core.plugin.PluginOut.allowedHeaders) b.header(k, v) }
+                    var challenge = false
+                    http.newCall(b.build()).execute().use { resp ->
+                        if (resp.isRedirect) {
+                            next = resp.header("Location")?.let { url.resolve(it)?.toString() } ?: error("跳转地址无效")
+                            return@use
+                        }
+                        if (!resp.isSuccessful) error("图片 HTTP ${resp.code} · ${url.host}")
+                        val len = resp.body?.contentLength() ?: -1
+                        if (len > 30L shl 20) error("图片太大")
+                        val data = resp.body?.bytes() ?: error("图片响应为空")
+                        val type = resp.header("Content-Type").orEmpty().lowercase()
+                        val head = data.take(64).toByteArray().toString(Charsets.UTF_8).lowercase()
+                        challenge = type.contains("text/html") || head.contains("<!doctype") || head.contains("<html")
+                        if (!challenge) bytes = data
+                    }
+                    if (next != null || bytes != null) break
+                    if (challenge && attempt == 2) error("图片源返回验证页")
+                } catch (e: Exception) {
+                    lastError = e
+                    if (attempt == 2) throw e
+                }
+            }
+            if (next != null) {
+                url = next!!.toHttpUrlOrNull() ?: error("跳转地址无效")
+                continue
             }
             if (bytes != null) break
+            throw lastError ?: error("图片加载失败 · ${url.host}")
         }
         var data = bytes ?: error("跳转过多")
         val t = r.transform

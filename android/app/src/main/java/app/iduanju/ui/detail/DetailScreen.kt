@@ -262,7 +262,9 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                                 if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 13.5.sp)
                                 InlineStatsRow(dd)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp) { play(seriesId, startEp) }
+                                    if (dd.blocks.isEmpty()) {
+                                        PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp) { play(seriesId, startEp) }
+                                    }
                                     Heart(seriesId, dd, 48.dp)
                                     ShareButton(dd.title, 48.dp)
                                 }
@@ -790,7 +792,9 @@ private fun TabletPortraitHero(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    PrimaryPlayButton(playTitle, resumeFraction, d.episodes.isNotEmpty(), Modifier.weight(1f), height = 50.dp) { onPlay(sid, startEp) }
+                    if (d.blocks.isEmpty()) {
+                        PrimaryPlayButton(playTitle, resumeFraction, d.episodes.isNotEmpty(), Modifier.weight(1f), height = 50.dp) { onPlay(sid, startEp) }
+                    }
                     Heart(sid, d, 50.dp)
                     ShareButton(d.title, 50.dp)
                 }
@@ -842,7 +846,9 @@ private fun DetailBody(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp) { onPlay(sid, startEp) }
+            if (d.blocks.isEmpty()) {
+                PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp) { onPlay(sid, startEp) }
+            }
             Heart(sid, d, 48.dp)
             ShareButton(d.title, 48.dp)
         }
@@ -881,7 +887,14 @@ private fun DetailBody(
             }
         }
     }
-    if (d.desc.isNotEmpty()) Intro(d.desc)
+    if (d.blocks.isNotEmpty()) RichDetailBlocks(
+        blocks = d.blocks,
+        source = d.source,
+        seriesId = d.seriesId,
+        articleTitle = d.title,
+        articleCover = d.cover,
+    )
+    else if (d.desc.isNotEmpty()) Intro(d.desc)
 
     val epCols = when (LocalLayoutMetrics.current.tier) { SizeTier.Compact -> 6; SizeTier.Medium -> 8; SizeTier.Expanded -> 10 }
     EpisodeSection(d, sid, resume, eps, lineIndex, onLine, picker, onPlay, onOpenAllEpisodes, inset = 20.dp, epCols = epCols, groupSize = 30)

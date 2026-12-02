@@ -80,6 +80,8 @@ enum Route: Hashable {
     case series(HGSeries)
     case board(BoardSpec)
     case play(HGSeries, Int?)
+    /// A single rich-detail video block launched in the normal player module.
+    case richPlay(HGSeries, HGSeriesDetail, HGStream)
     case actor(HGCelebrity)
     case search
     case searchFromSource(DramaSource)
@@ -132,6 +134,23 @@ extension View {
             case .series(let s): DramaDetailView(series: s)
             case .board(let b): BoardListView(board: b)
             case .play(let s, let i): VerticalPlayerView(series: s, startIndex: i)
+            case .richPlay(let s, let d, let stream):
+                PlayerScreen(
+                    series: s,
+                    startIndex: 0,
+                    detail: d,
+                    resolve: { _ in
+                        guard let u = URL(string: stream.url) else {
+                            throw ProviderError.invalid("视频地址无效")
+                        }
+                        switch stream.kind {
+                        case .hls, .hlsAES:
+                            return .stream(HLSPlayback(headers: stream.headers, keyHex: stream.key), u.absoluteString)
+                        default:
+                            return .remote(u, stream.headers)
+                        }
+                    }
+                )
             case .actor(let a): ActorView(actor: a)
             case .search: SearchView(pushed: true)
             case .searchFromSource(let source): SearchView(pushed: true, initialSource: source)

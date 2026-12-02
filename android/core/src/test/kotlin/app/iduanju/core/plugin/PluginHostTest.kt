@@ -180,6 +180,33 @@ class PluginHostTest {
         assertFalse(h.allowed("https://127.0.0.1/"))
     }
 
+    @Test fun pluginHomeMarkerAndRichMediaModelsAreAdditive() {
+        val cats = PluginOut.categories(
+            JSONArray()
+                .put(JSONObject().put("id", "home").put("name", "首页").put("group", "首页").put("isHome", true))
+                .put(JSONObject().put("id", "jrgb").put("name", "今日大瓜").put("group", "今日大瓜")),
+        )
+        assertEquals(listOf("home", "jrgb"), cats.map { it.id })
+        assertTrue(cats[0].isHome)
+        assertFalse(cats[1].isHome)
+
+        val stream = app.iduanju.core.hongguo.HGStream(
+            "rich-2",
+            null,
+            "https://cdn.example.net/a.m3u8",
+            kind = app.iduanju.core.hongguo.HGStreamKind.hls,
+            format = "hls",
+        )
+        val blocks = listOf(
+            app.iduanju.core.hongguo.HGDetailBlock.Text(0, "标题", app.iduanju.core.hongguo.HGDetailTextStyle.Heading),
+            app.iduanju.core.hongguo.HGDetailBlock.Image(1, PluginMedia.ref("com.example.test.video", "https://cdn.example.net/a.jpg")),
+            app.iduanju.core.hongguo.HGDetailBlock.Video(2, stream, caption = "正文视频"),
+        )
+        assertEquals(listOf(0, 1, 2), blocks.map { it.id })
+        assertTrue(blocks[1] is app.iduanju.core.hongguo.HGDetailBlock.Image)
+        assertTrue(blocks[2] is app.iduanju.core.hongguo.HGDetailBlock.Video)
+    }
+
     @Test fun cryptoCodecHtmlM3u8() {
         val h = host()
         fun call(n: String, a: JSONObject) = h.handle(n, a.toString())

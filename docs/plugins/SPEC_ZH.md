@@ -50,7 +50,7 @@ manga18fx/
 | `home` | `{}` | `{ categories, items? }` | 打开插件首页 |
 | `category` | `{ id, page, filters }` | `{ items, page, hasMore }` | 分类翻页，`page` 从 1 开始 |
 | `search` | `{ keyword, page }` | `{ items, page, hasMore }` | 全局搜索会并发调用所有开着的插件 |
-| `detail` | `{ id }` | 视频：`{ title, cover, desc, lines:[{name, episodes:[{id,name}]}] }`；漫画：`{ title, cover, desc, chapters:[{id,name}] }` | 进详情页 |
+| `detail` | `{ id }` | 视频：`{ title, cover, desc, lines:[{name, episodes:[{id,name}]}], blocks? }`；漫画：`{ title, cover, desc, chapters:[{id,name}] }` | 进详情页 |
 | `play` | `{ line, episodeId, id }` | `{ streams:[{ url, format, headers, proxy? }], subtitles?, danmaku?, skip? }` | 点播放；`expiresAt` 到期前会再调 |
 | `pages` | `{ chapterId }` | `{ images:[{ url, transform? }], headers? }` | 漫画进章节 |
 | `danmaku` | `{ episodeKey, episodeId, seriesId, id, line, title, episodeName, ep, url, from, to }` | `{ items:[{ time, text, color?, mode?, likes? }], truncated? }` 等 | 可选；支持独立 `danmaku()` 导出或由 `play()` 直接返回 |
@@ -69,6 +69,32 @@ manga18fx/
 - 列表里 `title` 和 `id` 不能空；没有封面就不写，别写占位图。
 - 漫画 `chapters`、视频 `episodes` 一律**旧→新**。
 - 出错用 `throw host.error('E_PARSE', '人能看懂的原因')`，不要吞掉错误返回空列表（空列表 App 会当成「真的没有」）。
+
+分类对象支持可选的 `isHome: true`。当插件需要在最上方明确提供「首页」标签时，在对应
+分类上声明该字段；宿主不会再额外插入旧的「推荐」标签。未声明时行为与旧版完全一致。
+
+### 图文视频混合详情（可选）
+
+视频插件的 `detail()` 可以额外返回 `blocks` 数组。App 严格按照数组顺序展示其中的文本、图片和视频卡片；旧插件完全不返回 `blocks` 时，继续使用原来的 `desc / lines` 布局。使用 `blocks` 时，详情顶部不再显示独立的「立即播放」主按钮。视频块只显示封面和播放标识，不会在详情页自动播放；用户点击后进入 App 现有的全屏播放模块。
+
+```js
+blocks: [
+  { type: 'text', text: '第一段正文' },
+  { type: 'image', url: 'https://img.example.com/1.jpg', caption: '图片说明' },
+  { type: 'text', text: '小标题', style: 'heading' },
+  { type: 'video', url: 'https://cdn.example.com/1.m3u8', format: 'hls', poster: 'https://img.example.com/1.jpg' },
+  { type: 'image', url: 'https://img.example.com/2.jpg' },
+  { type: 'text', text: '第二段正文' }
+]
+```
+
+| 字段 | 说明 |
+|---|---|
+| `text.text` | 纯文本；换行会保留。`style: "heading"` 会使用标题样式，默认正文样式。 |
+| `image.url` | 图片 HTTPS 地址；`caption` 可选。`headers` 与 `transform` 和封面图片使用相同规则（支持 `aes` / `xor` / `stripes`）。 |
+| `video.url` | 视频 HTTPS 地址；`format` 可为 `hls` 或 `mp4`。可提供 `poster`、`headers`、`caption`。 |
+
+约束：最多读取 80 个块；文本单块最多 12000 字；图片和视频域名仍必须在 `permissions.media` 中声明，视频只接受公网 HTTPS 443 地址。单个块无效时 App 会跳过该块，其余块继续显示。
 
 ## 4. 播放怎么描述（插件不碰播放器）
 

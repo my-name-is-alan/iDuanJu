@@ -73,6 +73,8 @@ class PlayerSession internal constructor(
     val seriesId: String,
     private val startEp: Int,
     queue: VideoQueueSession?,
+    private val initialDetail: HGSeriesDetail?,
+    private val directStream: HGStream?,
     private val scope: CoroutineScope,
 ) {
     private val lib = IdjApp.instance.library
@@ -314,6 +316,13 @@ class PlayerSession internal constructor(
         error = null; status = "加载中…"
         loadJob?.cancel()
         loadJob = scope.launch {
+            if (initialDetail != null) {
+                detail = initialDetail
+                lineIndex = 0
+                val at = episodes.indexOfFirst { it.ep == startEp }.takeIf { it >= 0 } ?: 0
+                moveTo(at)
+                return@launch
+            }
             if (fixture) {
                 detail = HGSeriesDetail(seriesId = seriesId, title = "本地彩条测试 · 非真实片源", totalEps = 48, source = "本地测试",
                     episodes = (1..48).map { HGEpisode(it, "fixture-$it", 60, "彩条第 $it 段") })
@@ -488,6 +497,16 @@ class PlayerSession internal constructor(
             if (live && switching) delay(220)
             try {
                 if (fixture) { playFixture(); return@launch }
+                if (directStream != null) {
+                    // Rich-detail cards already carry a validated stream. Hand it to the normal
+                    // player path so controls, PiP, quality and error UI stay identical.
+                    streams = listOf(directStream)
+                    stream = directStream
+                    val opened = EpisodeCache.open(ep.vid, directStream, channelList, forceSniff) { status = it }
+                    openedAt = System.currentTimeMillis()
+                    play(ep, opened, startAt)
+                    return@launch
+                }
                 val prefer = if (channelList) null else lib.preferredQuality(seriesId)
                 val quick = if (forced == null && !forceResolve && !forceSniff && !channelList)
                     EpisodeCache.peek(ep.vid)?.takeIf { prefer == null || it.quality == prefer } else null

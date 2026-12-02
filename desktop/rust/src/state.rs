@@ -5,7 +5,7 @@ use crate::maccms_tvbox::{
     probe_stream_latency,
 };
 use crate::models::{
-    ActorProfileResult, ActorRankPage, AppSettings, CategoryDef, CelebrityItem, ComicChapter,
+    ActorProfileResult, ActorRankPage, AppSettings, CategoryDef, CelebrityItem, ComicChapter, DetailBlock,
     ComicImageItem, ComicPagesResult, CoreLogEntry, DanmakuItem, EpisodeItem, FavoriteMedia,
     FilterOption, FilterPanelResult, FilterRow, HomeResult, InstalledPlugin, LivePlaylistSource,
     LyricsResult, MacCmsSite, MediaDetail, MediaItem, MusicChart, MusicPlaylist, MusicPluginConfig,
@@ -23,7 +23,7 @@ use crate::plugin_runtime::{
     load_plugin_cookies, LogSink,
 };
 use crate::proxy::{ProxyServer, ProxyTicket};
-use crate::security::{is_blocked_private_host, is_safe_playback_url, validate_manifest};
+use crate::security::{is_blocked_private_host, is_safe_playback_url, validate_manifest, DomainPolicy};
 use futures_util::future::join_all;
 use parking_lot::RwLock;
 use regex::Regex;
@@ -1455,6 +1455,7 @@ impl CoreEngine {
                             is_rank: c.get("isRank").and_then(|v| v.as_bool()).unwrap_or(false),
                             group: opt_str_field(c.get("group"))
                                 .map(|g| g.chars().take(30).collect()),
+                            is_home: c.get("isHome").and_then(|v| v.as_bool()).unwrap_or(false),
                         })
                     })
                     .collect()
@@ -2040,6 +2041,7 @@ impl CoreEngine {
             raw.get("coverHeaders"),
             raw.get("coverTransform"),
         );
+        let blocks = self.parse_detail_blocks(&plugin, raw.get("blocks"));
 
         Ok(json!(MediaDetail {
             id: id.to_string(),
@@ -2060,7 +2062,132 @@ impl CoreEngine {
             seasons,
             lines,
             chapters,
+            blocks,
         }))
+    }
+
+    /// Parse optional ordered article blocks. A malformed block is skipped independently so one
+    /// broken image or expired video URL cannot hide the rest of the plugin article.
+    fn parse_detail_blocks(&self, plugin: &InstalledPlugin, val: Option<&Value>) -> Vec<DetailBlock> {
+        let Some(rows) = val.and_then(|v| v.as_array()) else {
+            return Vec::new();
+        };
+        let policy = plugin_media_policy(plugin);
+        let mut out = Vec::new();
+        for (index, block) in rows.iter().take(80).enumerate() {
+            let kind = str_field(block.get("type")).to_ascii_lowercase();
+            match kind.as_str() {
+                "text" => {
+                    let text = str_field(block.get("text").or_else(|| block.get("content")));
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let style = match str_field(block.get("style")).to_ascii_lowercase().as_str() {
+                        "heading" | "title" | "h2" => "heading",
+                        _ => "body",
+                    };
+                    out.push(DetailBlock::Text {
+                        id: index,
+                        text: text.chars().take(12_000).collect(),
+                        style: style.to_string(),
+                    });
+                }
+                "image" => {
+                    let url = str_field(block.get("url").or_else(|| block.get("src")));
+                    if url.is_empty() || !policy.allows_url(&url) || !is_safe_playback_url(&url, true) {
+                        self.push_log(
+                            &plugin.id,
+                            "WARN",
+                            &format!("丢弃未授权的富文本图片块：{}", media_host_label(&url)),
+                        );
+                        continue;
+                    }
+                    let url = self.proxy_image_if_needed(
+                        plugin,
+                        &url,
+                        block.get("headers"),
+                        block.get("transform"),
+                    );
+                    if url.is_empty() {
+                        continue;
+                    }
+                    out.push(DetailBlock::Image {
+                        id: index,
+                        url,
+                        caption: str_field(block.get("caption").or_else(|| block.get("alt")))
+                            .chars()
+                            .take(500)
+                            .collect(),
+                    });
+                }
+                "video" => {
+                    let url = str_field(block.get("url").or_else(|| block.get("src")));
+                    let Ok(parsed) = Url::parse(&url) else {
+                        continue;
+                    };
+                    if parsed.scheme() != "https"
+                        || !matches!(parsed.port(), None | Some(443))
+                        || !policy.allows_url(&url)
+                        || !is_safe_playback_url(&url, true)
+                    {
+                        self.push_log(
+                            &plugin.id,
+                            "WARN",
+                            &format!("丢弃未授权的富文本视频块：{}", media_host_label(&url)),
+                        );
+                        continue;
+                    }
+                    let requested_format = str_field(block.get("format")).to_ascii_lowercase();
+                    let hls = requested_format == "hls"
+                        || url.to_ascii_lowercase().contains(".m3u8");
+                    let format = if hls { "hls" } else if requested_format.is_empty() { "mp4" } else { &requested_format };
+                    let headers = clean_media_headers(block.get("headers"));
+                    let proxied_url = self.proxy.register_stream(ProxyTicket {
+                        url: url.clone(),
+                        headers: headers.clone(),
+                        format: format.to_string(),
+                        image_transform: None,
+                        ..Default::default()
+                    });
+                    let name = opt_str_field(block.get("name").or_else(|| block.get("quality")))
+                        .unwrap_or_else(|| "正文视频".to_string());
+                    let stream = StreamItem {
+                        name,
+                        url,
+                        proxied_url: Some(proxied_url),
+                        format: format.to_string(),
+                        headers,
+                        key: opt_str_field(block.get("key")),
+                        proxy: None,
+                    };
+                    let raw_poster = str_field(block.get("poster"));
+                    let poster = if raw_poster.is_empty()
+                        || !policy.allows_url(&raw_poster)
+                        || !is_safe_playback_url(&raw_poster, true)
+                    {
+                        String::new()
+                    } else {
+                        self.proxy_image_if_needed(
+                            plugin,
+                            &raw_poster,
+                            block.get("posterHeaders").or_else(|| block.get("headers")),
+                            block.get("posterTransform"),
+                        )
+                    };
+                    out.push(DetailBlock::Video {
+                        id: index,
+                        stream,
+                        poster,
+                        caption: str_field(block.get("caption").or_else(|| block.get("title")))
+                            .chars()
+                            .take(500)
+                            .collect(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     async fn run_play(
@@ -4052,6 +4179,43 @@ fn str_vec(val: Option<&Value>) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn plugin_media_policy(plugin: &InstalledPlugin) -> DomainPolicy {
+    let mut domains = plugin.manifest.permissions.http.clone();
+    if let Some(media) = &plugin.manifest.permissions.media {
+        domains.extend(media.iter().cloned());
+    }
+    domains.extend(plugin.extra_domains.iter().cloned());
+    DomainPolicy::new(&domains)
+}
+
+/// Media request headers are deliberately narrow. In particular, `Cookie`, `Host` and arbitrary
+/// authentication headers must never be copied from a JSON article block into the native proxy.
+fn clean_media_headers(val: Option<&Value>) -> HashMap<String, String> {
+    const ALLOWED: &[&str] = &["referer", "user-agent", "origin", "accept", "accept-language"];
+    val.and_then(|v| v.as_object())
+        .map(|obj| {
+            obj.iter()
+                .filter(|(k, _)| ALLOWED.contains(&k.to_ascii_lowercase().as_str()))
+                .filter_map(|(k, v)| {
+                    let value = v.as_str()?.trim();
+                    if value.is_empty() || value.chars().any(|c| c.is_control()) {
+                        None
+                    } else {
+                        Some((k.clone(), value.to_string()))
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn media_host_label(raw: &str) -> String {
+    Url::parse(raw)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| raw.chars().take(40).collect())
 }
 
 fn extract_headers_map(val: Option<&Value>) -> HashMap<String, String> {

@@ -2651,6 +2651,77 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Launch one rich article video in the existing full-screen player. Rich cards in the detail
+  /// page remain static until this tap; no second media_kit player is created.
+  Future<void> playRichVideo(MediaDetail article, DetailBlock block) async {
+    final stream = block.stream;
+    if (core == null || stream == null || stream.playableUrl.isEmpty) return;
+    if (floatingVideoActive) await closeFloatingVideo();
+    if (activeTab != NavTab.player) _returnTab = activeTab;
+    musicNowPlayingOpen = false;
+    await _resetVideoStageForNewPlayback(clearPlayCache: true);
+
+    final episode = EpisodeItem(
+      id: 'rich-${block.id}',
+      name: block.caption.isEmpty ? '正文视频' : block.caption,
+    );
+    final line = PlayLine(name: '正文视频', episodes: [episode]);
+    final title = block.caption.isEmpty ? '${article.title} · 正文视频' : block.caption;
+    final synthetic = MediaDetail(
+      id: 'rich:${article.id}:${block.id}',
+      pluginId: article.pluginId,
+      title: title,
+      cover: block.poster.isNotEmpty ? block.poster : article.cover,
+      desc: '',
+      episodeLabel: '正文视频',
+      totalEps: 1,
+      tags: const [],
+      actors: const [],
+      lines: [line],
+      chapters: const [],
+    );
+
+    final gen = ++_playGen;
+    verticalDramaMode = false;
+    activeLiveChannelTitle = null;
+    activeDetail = synthetic;
+    inspectingDetail = null;
+    inspectingActor = null;
+    activeTab = NavTab.player;
+    activeLineIndex = 0;
+    activeEpisodeIndex = 0;
+    activeStreamIndex = 0;
+    activePlayResult = PlayResult(streams: [stream], danmaku: const []);
+    _activeStreamUrl = stream.playableUrl;
+    _activeStreamHeaders = stream.headers;
+    loadingPlayer = false;
+    _openingVideo = true;
+    videoFirstFrameReady = false;
+    playerBuffering = true;
+    playerError = null;
+    notifyListeners();
+
+    try {
+      await videoPlayer.stop();
+      await _configureMpvProperties(useHardware: settings.hardwareDecode);
+      if (_disposed || gen != _playGen) return;
+      _interruptMusicForVideo();
+      await videoPlayer.open(_buildVideoMedia(stream.playableUrl, stream.headers));
+      if (_disposed || gen != _playGen) return;
+      await videoPlayer.setRate(playbackSpeed);
+      await videoPlayer.play();
+      _openingVideo = false;
+      _armBlackScreenWatchdog(gen);
+    } catch (e) {
+      if (_disposed || gen != _playGen) return;
+      _openingVideo = false;
+      playerBuffering = false;
+      playerError = e.toString();
+    } finally {
+      if (!_disposed && gen == _playGen) notifyListeners();
+    }
+  }
+
   Future<void> playFromDetail(MediaDetail detail, {int lineIndex = 0, int? episodeIndex}) async {
     if (floatingVideoActive) {
       await closeFloatingVideo();

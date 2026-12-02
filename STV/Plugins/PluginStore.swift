@@ -25,7 +25,16 @@ struct InstalledPlugin: Codable, Hashable, Identifiable {
     var id: String { manifest.id }
 }
 
-struct PluginCategory: Codable, Hashable { var id: String; var name: String; var isRank: Bool = false; var group: String? = nil }
+/// A plugin-declared home board. `isHome` is optional and only used to suppress the host's
+/// legacy synthetic "推荐" tab; plugins that omit it keep the previous category behavior.
+struct PluginCategory: Codable, Hashable {
+    var id: String
+    var name: String
+    var isRank: Bool = false
+    var group: String? = nil
+    /// Optional so cached categories written before this field existed still decode.
+    var isHome: Bool? = nil
+}
 
 /// `.idjplugin` file = JSON bundle (no zip): `{ "manifest": {...}, "files": { "main.js": "..." } }`.
 struct PluginBundle: Codable { var manifest: PluginManifest; var files: [String: String] }

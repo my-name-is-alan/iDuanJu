@@ -244,7 +244,9 @@ struct DramaDetailView: View {
                             if !heroMeta.isEmpty { Text(heroMeta).dsFont(13.5, relativeTo: .footnote).foregroundStyle(STVTheme.secondary) }
                             DetailInlineStats(detail: d)
                             HStack(spacing: 10) {
-                                DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 48, id: "detail.play", enabled: !d.episodes.isEmpty)
+                                if d.blocks.isEmpty {
+                                    DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 48, id: "detail.play", enabled: !d.episodes.isEmpty)
+                                }
                                 DetailHeart(series: series, size: 48, id: "detail.favorite")
                             }
                             .padding(.top, 4)
@@ -465,7 +467,9 @@ struct DramaDetailView: View {
                 if !heroMeta.isEmpty { Text(heroMeta).dsFont(14, relativeTo: .subheadline).foregroundStyle(STVTheme.secondary).lineLimit(1) }
                 DetailInlineStats(detail: d)
                 HStack(spacing: 10) {
-                    DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 48, id: "detail.play", enabled: !d.episodes.isEmpty)
+                    if d.blocks.isEmpty {
+                        DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 48, id: "detail.play", enabled: !d.episodes.isEmpty)
+                    }
                     DetailHeart(series: series, size: 48, id: "detail.favorite")
                 }
                 .padding(.top, 4)
@@ -486,7 +490,9 @@ struct DramaDetailView: View {
     @ViewBuilder private func detailBody(_ d: HGSeriesDetail, showActions: Bool = true) -> some View {
         if showActions {
             HStack(spacing: 12) {
-                DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 50, id: "detail.play", enabled: !d.episodes.isEmpty)
+                if d.blocks.isEmpty {
+                    DetailPlayButton(series: series, multi: episodes(d).count > 1, height: 50, id: "detail.play", enabled: !d.episodes.isEmpty)
+                }
                 DetailHeart(series: series, size: 50, id: "detail.favorite")
             }
             .padding(.horizontal, 20)
@@ -498,7 +504,7 @@ struct DramaDetailView: View {
         }
 
         let actorNames = d.cast.isEmpty ? d.actors.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } : []
-        if !d.tags.isEmpty || !actorNames.isEmpty || !d.desc.isEmpty {
+        if !d.tags.isEmpty || !actorNames.isEmpty || !d.desc.isEmpty || !d.blocks.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 if !d.tags.isEmpty || !actorNames.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -532,7 +538,9 @@ struct DramaDetailView: View {
                     .compatScrollBounceBasedOnSize(axes: .horizontal)
                 }
 
-                if !d.desc.isEmpty {
+                if !d.blocks.isEmpty {
+                    RichDetailBlocks(blocks: d.blocks, source: series.source, articleTitle: d.title, articleCover: d.cover)
+                } else if !d.desc.isEmpty {
                     intro(d.desc)
                 }
             }

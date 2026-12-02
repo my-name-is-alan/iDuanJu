@@ -30,6 +30,16 @@ data class HGCelebrity(val id: String = "", val name: String = "", val avatar: S
 data class HGActorProfile(val actor: HGCelebrity, val related: List<HGCelebrity>)
 data class HGActorWorks(val items: List<HGSeries>, val total: Int)
 
+enum class HGDetailTextStyle { Body, Heading }
+
+/** Ordered optional rich-detail content from a video plugin. Legacy plugins leave [HGSeriesDetail.blocks] empty. */
+sealed class HGDetailBlock {
+    abstract val id: Int
+    data class Text(override val id: Int, val text: String, val style: HGDetailTextStyle = HGDetailTextStyle.Body) : HGDetailBlock()
+    data class Image(override val id: Int, val url: String, val caption: String = "") : HGDetailBlock()
+    data class Video(override val id: Int, val stream: HGStream, val poster: String = "", val caption: String = "") : HGDetailBlock()
+}
+
 data class HGSeriesDetail(
     var seriesId: String = "",
     var title: String = "",
@@ -53,6 +63,8 @@ data class HGSeriesDetail(
     var lines: List<HGPlayLine> = emptyList(),
     /** Live channel list: [episodes] are channels (`page` = group name) and there is no timeline to seek. */
     var isLive: Boolean = false,
+    /** Ordered rich article blocks (text / image / video). Empty for legacy plugins. */
+    var blocks: List<HGDetailBlock> = emptyList(),
 )
 
 data class HGPage(

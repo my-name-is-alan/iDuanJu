@@ -222,6 +222,147 @@ class _MediaPosterCardState extends State<MediaPosterCard> {
   }
 }
 
+/// Ordered rich article body emitted by a video plugin. Video cards are still images until
+/// tapped; the tap hands the validated stream to the app's existing full screen player.
+class RichDetailBlocksView extends StatelessWidget {
+  final List<DetailBlock> blocks;
+  final MediaDetail detail;
+  final AppController ctrl;
+  const RichDetailBlocksView({
+    super.key,
+    required this.blocks,
+    required this.detail,
+    required this.ctrl,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.idj;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final block in blocks)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 18),
+            child: block.isText
+                ? SizedBox(
+                    width: double.infinity,
+                    child: SelectableText(
+                      block.text,
+                      style: TextStyle(
+                        color: block.isHeading ? c.text : c.secondary,
+                        fontSize: block.isHeading ? 20 : 14.5,
+                        height: block.isHeading ? 1.35 : 1.72,
+                        fontWeight: block.isHeading ? FontWeight.w800 : FontWeight.w400,
+                      ),
+                    ),
+                  )
+                : block.isImage
+                    ? _richImage(c, block)
+                    : block.isVideo
+                        ? _richVideo(c, block)
+                        : const SizedBox.shrink(),
+          ),
+      ],
+    );
+  }
+
+  Widget _richImage(IdjColors c, DetailBlock block) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(minHeight: 140, maxHeight: 780),
+            color: c.surface,
+            child: Image.network(
+              block.url,
+              fit: BoxFit.fitWidth,
+              loadingBuilder: (_, child, progress) => progress == null
+                  ? child
+                  : Container(
+                      height: 180,
+                      alignment: Alignment.center,
+                      color: c.surface,
+                      child: const YMCrayonWave(active: true, width: 34, height: 14),
+                    ),
+              errorBuilder: (_, _, _) => Container(
+                height: 160,
+                alignment: Alignment.center,
+                color: c.surface,
+                child: Text('图片加载失败', style: TextStyle(color: c.tertiary, fontSize: 12.5)),
+              ),
+            ),
+          ),
+        ),
+        if (block.caption.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 7),
+            child: Text(block.caption, style: TextStyle(color: c.tertiary, fontSize: 12)),
+          ),
+      ],
+    );
+  }
+
+  Widget _richVideo(IdjColors c, DetailBlock block) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AspectRatio(
+          aspectRatio: 16 / 9,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              color: Colors.black,
+              child: GestureDetector(
+                onTap: block.stream == null ? null : () => ctrl.playRichVideo(detail, block),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (block.poster.isNotEmpty)
+                      Image.network(
+                        block.poster,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      ),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Colors.black.withValues(alpha: 0.42)],
+                        ),
+                      ),
+                    ),
+                    Center(
+                      child: Container(
+                        width: 58,
+                        height: 58,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.black.withValues(alpha: 0.5),
+                        ),
+                        child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 34),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (block.caption.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 7),
+            child: Text(block.caption, style: TextStyle(color: c.tertiary, fontSize: 12)),
+          ),
+      ],
+    );
+  }
+}
+
 /// 42:58 Cinema Detail Page matching Direction 1 Obsidian Doodle & STV/Views/DramaDetailView.swift.
 class DramaDetailScreen extends StatefulWidget {
   final AppController ctrl;
@@ -363,63 +504,65 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
                               const SizedBox(height: 18),
                               Row(
                                 children: [
-                                  Expanded(
-                                    child: MouseRegion(
-                                      cursor: SystemMouseCursors.click,
-                                      child: GestureDetector(
-                                        onTap: eps.isEmpty
-                                            ? null
-                                            : () => ctrl.playFromDetail(
-                                                  detail,
-                                                  lineIndex: safeLine,
-                                                  episodeIndex: historyItem?.epIndex ?? 0,
-                                                ),
-                                        child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(999),
-                                          child: Container(
-                                            height: 46,
-                                            color: eps.isEmpty ? c.surface : c.text,
-                                            child: Stack(
-                                              alignment: Alignment.center,
-                                              children: [
-                                                Row(
-                                                  mainAxisAlignment: MainAxisAlignment.center,
-                                                  children: [
-                                                    Icon(Icons.play_arrow_rounded,
-                                                        color: eps.isEmpty ? c.tertiary : c.bg, size: 22),
-                                                    const SizedBox(width: 6),
-                                                    Text(
-                                                      historyItem != null
-                                                          ? '继续第 ${historyItem.ep} 集'
-                                                          : (eps.isEmpty ? '正在获取分集…' : '立即播放'),
-                                                      style: TextStyle(
-                                                        color: eps.isEmpty ? c.tertiary : c.bg,
-                                                        fontSize: 14.5,
-                                                        fontWeight: FontWeight.w800,
+                                  if (detail.blocks.isEmpty) ...[
+                                    Expanded(
+                                      child: MouseRegion(
+                                        cursor: SystemMouseCursors.click,
+                                        child: GestureDetector(
+                                          onTap: eps.isEmpty
+                                              ? null
+                                              : () => ctrl.playFromDetail(
+                                                    detail,
+                                                    lineIndex: safeLine,
+                                                    episodeIndex: historyItem?.epIndex ?? 0,
+                                                  ),
+                                          child: ClipRRect(
+                                            borderRadius: BorderRadius.circular(999),
+                                            child: Container(
+                                              height: 46,
+                                              color: eps.isEmpty ? c.surface : c.text,
+                                              child: Stack(
+                                                alignment: Alignment.center,
+                                                children: [
+                                                  Row(
+                                                    mainAxisAlignment: MainAxisAlignment.center,
+                                                    children: [
+                                                      Icon(Icons.play_arrow_rounded,
+                                                          color: eps.isEmpty ? c.tertiary : c.bg, size: 22),
+                                                      const SizedBox(width: 6),
+                                                      Text(
+                                                        historyItem != null
+                                                            ? '继续第 ${historyItem.ep} 集'
+                                                            : (eps.isEmpty ? '正在获取分集…' : '立即播放'),
+                                                        style: TextStyle(
+                                                          color: eps.isEmpty ? c.tertiary : c.bg,
+                                                          fontSize: 14.5,
+                                                          fontWeight: FontWeight.w800,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  if (historyItem != null && historyItem.ratio > 0)
+                                                    Positioned(
+                                                      left: 0,
+                                                      right: 0,
+                                                      bottom: 0,
+                                                      height: 3.5,
+                                                      child: FractionallySizedBox(
+                                                        alignment: Alignment.centerLeft,
+                                                        widthFactor: historyItem.ratio.clamp(0.08, 1.0),
+                                                        child: Container(color: c.accent),
                                                       ),
                                                     ),
-                                                  ],
-                                                ),
-                                                if (historyItem != null && historyItem.ratio > 0)
-                                                  Positioned(
-                                                    left: 0,
-                                                    right: 0,
-                                                    bottom: 0,
-                                                    height: 3.5,
-                                                    child: FractionallySizedBox(
-                                                      alignment: Alignment.centerLeft,
-                                                      widthFactor: historyItem.ratio.clamp(0.08, 1.0),
-                                                      child: Container(color: c.accent),
-                                                    ),
-                                                  ),
-                                              ],
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 10),
+                                    const SizedBox(width: 10),
+                                  ],
                                   YMControlSurface(
                                     circle: true,
                                     width: 46,
@@ -527,7 +670,10 @@ class _DramaDetailScreenState extends State<DramaDetailScreen> {
                                 ],
                               ),
                             ],
-                            if (detail.desc.isNotEmpty) ...[
+                            if (detail.blocks.isNotEmpty) ...[
+                              const SizedBox(height: 16),
+                              RichDetailBlocksView(blocks: detail.blocks, detail: detail, ctrl: ctrl),
+                            ] else if (detail.desc.isNotEmpty) ...[
                               const SizedBox(height: 16),
                               Text(
                                 detail.desc,

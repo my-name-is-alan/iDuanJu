@@ -210,12 +210,14 @@ class CategoryDef {
   final String name;
   final bool isRank;
   final String? group;
+  final bool isHome;
 
   const CategoryDef({
     required this.id,
     required this.name,
     this.isRank = false,
     this.group,
+    this.isHome = false,
   });
 
   String? get resolvedGroup {
@@ -237,6 +239,7 @@ class CategoryDef {
         name: (j['name'] ?? '').toString(),
         isRank: j['isRank'] == true,
         group: j['group']?.toString(),
+        isHome: j['isHome'] == true,
       );
 }
 
@@ -512,6 +515,48 @@ class ComicChapter {
       );
 }
 
+/// One ordered rich-detail block. `type` is `text`, `image`, or `video`; legacy plugins
+/// never populate [MediaDetail.blocks], so their original description layout is unchanged.
+class DetailBlock {
+  final int id;
+  final String type;
+  final String text;
+  final String style;
+  final String url;
+  final String caption;
+  final String poster;
+  final StreamItem? stream;
+
+  const DetailBlock({
+    required this.id,
+    required this.type,
+    this.text = '',
+    this.style = 'body',
+    this.url = '',
+    this.caption = '',
+    this.poster = '',
+    this.stream,
+  });
+
+  bool get isHeading => style == 'heading' || style == 'title' || style == 'h2';
+  bool get isText => type == 'text';
+  bool get isImage => type == 'image';
+  bool get isVideo => type == 'video';
+
+  factory DetailBlock.fromJson(Map<String, dynamic> j) => DetailBlock(
+        id: (j['id'] as num?)?.toInt() ?? 0,
+        type: (j['type'] ?? '').toString(),
+        text: (j['text'] ?? '').toString(),
+        style: (j['style'] ?? 'body').toString(),
+        url: (j['url'] ?? '').toString(),
+        caption: (j['caption'] ?? '').toString(),
+        poster: (j['poster'] ?? '').toString(),
+        stream: j['stream'] is Map
+            ? StreamItem.fromJson(Map<String, dynamic>.from(j['stream'] as Map))
+            : null,
+      );
+}
+
 class MediaDetail {
   final String id;
   final String pluginId;
@@ -531,6 +576,7 @@ class MediaDetail {
   final List<MediaItem> seasons;
   final List<PlayLine> lines;
   final List<ComicChapter> chapters;
+  final List<DetailBlock> blocks;
 
   const MediaDetail({
     required this.id,
@@ -551,6 +597,7 @@ class MediaDetail {
     this.seasons = const [],
     required this.lines,
     required this.chapters,
+    this.blocks = const [],
   });
 
   String get sid => '$pluginId:$id';
@@ -581,6 +628,9 @@ class MediaDetail {
             .toList(),
         chapters: ((j['chapters'] as List?) ?? const [])
             .map((e) => ComicChapter.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        blocks: ((j['blocks'] as List?) ?? const [])
+            .map((e) => DetailBlock.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
       );
 }

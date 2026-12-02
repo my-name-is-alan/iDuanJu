@@ -47,6 +47,7 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import app.iduanju.ui.category.CategoryScreen
+import app.iduanju.data.DirectPlaybackStore
 import app.iduanju.ui.components.GlassNavigationRail
 import app.iduanju.ui.components.GlassToastHost
 import app.iduanju.ui.components.GlassStyle
@@ -407,11 +408,18 @@ fun RootScreen(initialRoute: String? = null) {
                             popEnterTransition = { androidx.compose.animation.EnterTransition.None },
                             popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) },
                         ) { e ->
+                            val sid = e.arguments!!.getString("sid")!!
+                            val direct = remember(sid) { DirectPlaybackStore.peek(sid) }
                             PlayerScreen(
-                                seriesId = e.arguments!!.getString("sid")!!,
+                                seriesId = sid,
                                 startEp = e.arguments!!.getInt("ep"),
-                                onBack = { nav.popBackStack() },
+                                onBack = {
+                                    DirectPlaybackStore.forget(sid)
+                                    nav.popBackStack()
+                                },
                                 onSwitchSeries = { sid -> nav.navigate(Routes.player(sid, 0)) { popUpTo("player/{sid}/{ep}") { inclusive = true } } },
+                                initialDetail = direct?.detail,
+                                directStream = direct?.stream,
                             )
                         }
                     }

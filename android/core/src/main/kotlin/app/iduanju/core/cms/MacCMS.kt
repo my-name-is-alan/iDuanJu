@@ -18,7 +18,14 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-data class CMSCategory(val id: String, val name: String, val isRank: Boolean = false, val group: String? = null)
+/** `isHome` opts a plugin-owned board into the first tab and suppresses the host's legacy 推荐 tab. */
+data class CMSCategory(
+    val id: String,
+    val name: String,
+    val isRank: Boolean = false,
+    val group: String? = null,
+    val isHome: Boolean = false,
+)
 
 /** 苹果 CMS (maccms v10) 采集接口 site (iOS CMSSite). */
 data class CMSSite(

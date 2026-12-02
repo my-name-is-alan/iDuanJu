@@ -125,6 +125,24 @@ struct HGSubtitle: Hashable {
     var format: String? = nil
 }
 
+enum HGDetailTextStyle: String, Hashable {
+    case body
+    case heading
+}
+
+/// Optional rich content supplied by a plugin detail() response. Blocks are rendered in array order.
+/// Older plugins omit `blocks`; their existing desc / episodes / lines UI stays unchanged.
+struct HGDetailBlock: Hashable, Identifiable {
+    enum Content: Hashable {
+        case text(String, style: HGDetailTextStyle)
+        case image(url: String, caption: String)
+        case video(stream: HGStream, poster: String, caption: String)
+    }
+
+    let id: Int
+    let content: Content
+}
+
 struct HGSeriesDetail: Hashable {
     var source: DramaSource = .hongguo
     let seriesId: String
@@ -151,6 +169,8 @@ struct HGSeriesDetail: Hashable {
     var lines: [HGPlayLine] = []
     /// Live channel list: `episodes` are channels (`page` = group name) and there is no timeline to seek.
     var isLive: Bool = false
+    /// Ordered rich article blocks (text / image / video). Empty for legacy plugins.
+    var blocks: [HGDetailBlock] = []
 }
 
 /// A celebrity (actor) from a plugin or catalog source. `pluginID` identifies which plugin owns `id`.

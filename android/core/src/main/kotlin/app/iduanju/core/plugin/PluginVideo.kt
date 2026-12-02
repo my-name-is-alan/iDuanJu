@@ -22,7 +22,13 @@ object PluginOut {
             val id = s(c.opt("id")); val name = s(c.opt("name"), 40)
             val group = s(c.opt("group"), 30).ifEmpty { null }
             if (id.isEmpty() || name.isEmpty() || ContentFilter.isBlocked(listOf(name, id))) null
-            else CMSCategory(id, name, isRank = c.optBoolean("isRank", false), group = group) }
+            else CMSCategory(
+                id,
+                name,
+                isRank = c.optBoolean("isRank", false),
+                group = group,
+                isHome = c.optBoolean("isHome", false),
+            ) }
     }
     fun objs(v: Any?, max: Int): List<JSONObject> { val a = v as? JSONArray ?: return emptyList(); return (0 until minOf(a.length(), max)).mapNotNull { a.optJSONObject(it) } }
 }
@@ -74,6 +80,76 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         val nextCur = PluginOut.s(o.opt("nextCursor"), 500).ifEmpty { null }
         val sess = PluginOut.s(o.opt("sessionId"), 500).ifEmpty { null }
         return HGPage(items, o.optBoolean("hasMore") && items.isNotEmpty(), nextOff, nextCur, sess)
+    }
+
+    /** Optional ordered rich-detail blocks. Invalid entries are skipped independently. */
+    private fun richBlocks(v: Any?): List<HGDetailBlock> {
+        val rows = v as? JSONArray ?: return emptyList()
+        val out = ArrayList<HGDetailBlock>()
+        for (index in 0 until minOf(rows.length(), 80)) {
+            val b = rows.optJSONObject(index) ?: continue
+            when (PluginOut.s(b.opt("type"), 20).lowercase()) {
+                "text" -> {
+                    val text = PluginOut.s(b.opt("text") ?: b.opt("content"), 12_000)
+                    if (text.isEmpty() || ContentFilter.isBlocked(listOf(text))) continue
+                    val style = if (PluginOut.s(b.opt("style"), 20).lowercase() in setOf("heading", "title", "h2")) {
+                        HGDetailTextStyle.Heading
+                    } else {
+                        HGDetailTextStyle.Body
+                    }
+                    out += HGDetailBlock.Text(index, text, style)
+                }
+                "image" -> {
+                    val u = PluginOut.url(b.opt("url") ?: b.opt("src"))
+                    if (u.isEmpty()) continue
+                    val ref = cover(u, PluginOut.headers(b.opt("headers")), transformOf(b.opt("transform")))
+                    if (ref.isEmpty()) {
+                        inst.host.log("✕ 丢弃未授权的富文本图片块 ${runCatching { java.net.URI(u).host }.getOrNull() ?: u.take(40)}")
+                        continue
+                    }
+                    out += HGDetailBlock.Image(index, ref, PluginOut.s(b.opt("caption") ?: b.opt("alt"), 500))
+                }
+                "video" -> {
+                    val u = PluginOut.url(b.opt("url") ?: b.opt("src"))
+                    val url = runCatching { java.net.URI(u) }.getOrNull()
+                    val host = url?.host
+                    if (url == null || host == null || url.scheme != "https" || url.rawUserInfo != null ||
+                        (url.port != -1 && url.port != 443) || !media.allows(host) || NetGuard.isIPLiteral(host) ||
+                        (inst.host.fixture == null && NetGuard.resolvesToBlocked(host))
+                    ) {
+                        inst.host.log("✕ 丢弃未授权的富文本视频块 ${host ?: u.take(40)}")
+                        continue
+                    }
+                    val fmt = PluginOut.s(b.opt("format"), 20).lowercase().ifEmpty {
+                        if (u.lowercase().contains(".m3u8")) "hls" else "mp4"
+                    }
+                    val headers = PluginOut.headers(b.opt("headers")).toMutableMap()
+                    if (headers.keys.none { it.equals("user-agent", true) }) headers["User-Agent"] = inst.host.learnedUA ?: PluginHost.DEFAULT_UA
+                    val stream = HGStream(
+                        "rich-$index",
+                        PluginOut.s(b.opt("name") ?: b.opt("quality"), 40).ifEmpty { null },
+                        u,
+                        key = PluginOut.s(b.opt("key"), 64),
+                        kind = if (fmt == "hls") HGStreamKind.hls else HGStreamKind.mp4Clear,
+                        headers = headers,
+                        format = fmt,
+                    )
+                    val posterURL = PluginOut.url(b.opt("poster"))
+                    val poster = if (posterURL.isEmpty()) "" else cover(
+                        posterURL,
+                        PluginOut.headers(b.opt("posterHeaders") ?: b.opt("headers")),
+                        transformOf(b.opt("posterTransform")),
+                    )
+                    out += HGDetailBlock.Video(
+                        index,
+                        stream,
+                        poster,
+                        PluginOut.s(b.opt("caption") ?: b.opt("title"), 500),
+                    )
+                }
+            }
+        }
+        return out
     }
 
     /** categoryId "" = 推荐 (home). */
@@ -272,6 +348,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             hotText = PluginOut.s(o.opt("hotText"), 40),
             source = m.name,
             lines = playLines,
+            blocks = richBlocks(o.opt("blocks")),
         )
     }
 

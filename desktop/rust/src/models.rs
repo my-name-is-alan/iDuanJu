@@ -186,6 +186,9 @@ pub struct CategoryDef {
     pub is_rank: bool,
     #[serde(default)]
     pub group: Option<String>,
+    /// A plugin-owned first tab (normally 首页). Legacy categories leave this false.
+    #[serde(default)]
+    pub is_home: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -355,6 +358,36 @@ pub struct ComicChapter {
     pub name: String,
 }
 
+/// Ordered optional rich-detail content from a plugin. Legacy plugins leave this list empty.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DetailBlock {
+    Text {
+        id: usize,
+        text: String,
+        #[serde(default = "default_detail_style")]
+        style: String,
+    },
+    Image {
+        id: usize,
+        url: String,
+        #[serde(default)]
+        caption: String,
+    },
+    Video {
+        id: usize,
+        stream: StreamItem,
+        #[serde(default)]
+        poster: String,
+        #[serde(default)]
+        caption: String,
+    },
+}
+
+fn default_detail_style() -> String {
+    "body".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaDetail {
@@ -391,6 +424,9 @@ pub struct MediaDetail {
     pub lines: Vec<PlayLine>,
     #[serde(default)]
     pub chapters: Vec<ComicChapter>,
+    /// Ordered text / image / video article blocks. Empty for legacy plugins.
+    #[serde(default)]
+    pub blocks: Vec<DetailBlock>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
