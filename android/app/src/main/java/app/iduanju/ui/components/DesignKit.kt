@@ -405,10 +405,9 @@ fun Modifier.ymDockSurface(
 ): Modifier {
     val c = IdjThemeColors
     val effectiveBackdrop = backdrop ?: LocalGlassBackdrop.current
-    val useLiveGlass = GlassStylePref.style == GlassStyle.LIQUID &&
-        effectiveBackdrop != null &&
+    val useLiveGlass = effectiveBackdrop != null &&
         shape is androidx.compose.foundation.shape.CornerBasedShape &&
-        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     if (useLiveGlass && shape is androidx.compose.foundation.shape.CornerBasedShape) {
         return this.liquidGlass(
             backdrop = effectiveBackdrop,

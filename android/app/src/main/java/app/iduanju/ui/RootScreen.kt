@@ -241,7 +241,7 @@ fun RootScreen(initialRoute: String? = null) {
                 LocalLayoutMetrics provides metrics,
                 LocalReduceMotion provides reduceMotion,
                 LocalSharedTransitionScope provides this,
-                LocalGlassBackdrop provides rootBackdrop,
+                LocalGlassBackdrop provides if (metrics.useRail) null else rootBackdrop,
             ) {
                 Box(Modifier.fillMaxSize()) {
                     Row(
@@ -261,7 +261,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 selected = tab,
                                 items = navItems,
                                 onSelect = onSelectTab,
-                                backdrop = rootBackdrop,
+                                backdrop = null,
                                 onSearch = { nav.navigate("search") },
                                 searchIcon = { on -> YMTabIcon(YMTabGlyph.SEARCH, size = 20.dp, active = on) },
                             )

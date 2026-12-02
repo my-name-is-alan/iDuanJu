@@ -166,7 +166,7 @@ struct RootTabView: View {
                     }
                     .animation(DS.motion(DS.select, reduce: reduceMotion), value: showRail)
                 }
-                .modifier(OptionalCornerClip(radius: rootCorner))
+                .clipShape(UnclippedOrRoundedShape(radius: rootCorner))
                 .scaleEffect(rootScale)
                 .overlay {
                     if rootDim > 0.001 {
@@ -222,14 +222,17 @@ struct RootTabView: View {
     }
 }
 
-private struct OptionalCornerClip: ViewModifier {
-    let radius: CGFloat
-    func body(content: Content) -> some View {
+private struct UnclippedOrRoundedShape: Shape {
+    var radius: CGFloat
+    var animatableData: CGFloat {
+        get { radius }
+        set { radius = newValue }
+    }
+    func path(in rect: CGRect) -> Path {
         if radius > 0.5 {
-            content.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        } else {
-            content
+            return RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect)
         }
+        return Path(rect.insetBy(dx: -10000, dy: -10000))
     }
 }
 

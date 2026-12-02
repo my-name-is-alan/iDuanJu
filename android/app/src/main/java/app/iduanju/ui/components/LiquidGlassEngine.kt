@@ -89,7 +89,7 @@ internal object GlassOptics {
     /** Downsample factor for fill, panel, and edge blur cells (1/4 resolution). */
     const val CELL = 4
     /** Keep compact controls clear and give larger panels a broader fill blur. */
-    const val CONTROL_FILL_SIGMA_DP = 4.2f
+    const val CONTROL_FILL_SIGMA_DP = 6.8f
     const val FILL_SIGMA_DP = 16f
     /** Center blur for full panels and edge share factor. */
     const val PANEL_SIGMA_DP = 6.8f
@@ -156,6 +156,18 @@ class GlassBackdropState internal constructor(
 
     private var consumerCount: Int by mutableIntStateOf(0)
 
+    /** Draw-only invalidation counter coalesced via main Looper so consumers in separate RenderNodeLayers redraw cleanly without draw-phase snapshot writes. */
+    internal var drawTick: Int by mutableIntStateOf(0)
+        private set
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var invalidationPosted = false
+    private val invalidateRunnable = Runnable {
+        invalidationPosted = false
+        if (consumerCount > 0) {
+            drawTick = (drawTick + 1) and 0x3FFFFFFF
+        }
+    }
+
     val hasActiveConsumers: Boolean get() = consumerCount > 0
 
     val isReady: Boolean
@@ -179,9 +191,15 @@ class GlassBackdropState internal constructor(
     internal fun markRecorded(width: Int, height: Int) {
         val ready = width > 0 && height > 0
         if (hasRecorded != ready) hasRecorded = ready
+        if (ready && consumerCount > 0 && !invalidationPosted) {
+            invalidationPosted = true
+            mainHandler.post(invalidateRunnable)
+        }
     }
 
     internal fun dispose() {
+        mainHandler.removeCallbacks(invalidateRunnable)
+        invalidationPosted = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (sourceHolder as? BackdropSourceHolder)?.dispose()
         }
@@ -831,8 +849,8 @@ internal class GlassSheet(
                     float3 face(float3 c) {
                         float luma = dot(c, LUMA);
                         float3 chroma = c - luma;
-                        float grey = 0.28 + luma * (0.74 - 0.04 * luma);
-                        float gain = 1.08 + 0.08 * luma;
+                        float grey = 0.42 + luma * (0.60 - 0.04 * luma);
+                        float gain = 1.04 + 0.06 * luma;
                         return clamp(grey + chroma * gain, 0.0, 1.0);
                     }
                 """
@@ -849,9 +867,9 @@ internal class GlassSheet(
                     float3 face(float3 c, float t, float t2) {
                         float luma = dot(c, LUMA);
                         float3 chroma = c - luma;
-                        float grey = 0.30 + 0.02 * t + luma * (0.72 - 0.04 * luma);
-                        float gain = 1.10 + 0.06 * luma;
-                        float3 control = (0.18 + luma * (0.86 - 0.04 * luma)) + chroma * (1.16 + 0.10 * luma);
+                        float grey = 0.44 + 0.04 * t + luma * (0.58 - 0.04 * luma);
+                        float gain = 1.04 + 0.06 * luma;
+                        float3 control = (0.42 + luma * (0.60 - 0.04 * luma)) + chroma * (1.04 + 0.06 * luma);
                         return clamp(mix(control, grey + chroma * gain, t), 0.0, 1.0);
                     }
                 """
@@ -1004,7 +1022,7 @@ internal class GlassSheet(
             """
 
             // Keep the refracted sample dominant at the rim and soften the center behind labels.
-            val controlBlur = "mix(0.18, 0.46, smoothstep(1.0, 9.5, deep))"
+            val controlBlur = "mix(0.32, 0.64, smoothstep(1.0, 9.5, deep))"
             val sampleBaseBlock = if (layered && panel) """
                 float t = clamp((m - 64.0) * 0.01041667, 0.0, 1.0);
                 float t2 = clamp((m - 64.0) * 0.025, 0.0, 1.0);
@@ -1741,6 +1759,7 @@ fun Modifier.liquidGlass(
             }
         }
         val posHolder = remember { floatArrayOf(0f, 0f) }
+        var posTick by remember { mutableIntStateOf(0) }
         val clipPath = remember { android.graphics.Path() }
         val clipRect = remember { RectF() }
 
@@ -1762,11 +1781,16 @@ fun Modifier.liquidGlass(
             .onGloballyPositioned { coords ->
                 if (coords.isAttached) {
                     val p = coords.positionInWindow()
-                    posHolder[0] = p.x
-                    posHolder[1] = p.y
+                    if (posHolder[0] != p.x || posHolder[1] != p.y) {
+                        posHolder[0] = p.x
+                        posHolder[1] = p.y
+                        posTick = (posTick + 1) and 0x3FFFFFFF
+                    }
                 }
             }
             .drawWithContent {
+                @Suppress("UNUSED_VARIABLE")
+                val tick = backdrop.drawTick + posTick
                 val holder = backdrop.sourceHolder as? BackdropSourceHolder
                 val nativeCanvas = drawContext.canvas.nativeCanvas
                 val cornerPx = shape.topStart.toPx(size, this)
@@ -1847,12 +1871,10 @@ fun Modifier.liquidGlass(
             }
         }
         val frostPos = remember { floatArrayOf(0f, 0f) }
+        var frostPosTick by remember { mutableIntStateOf(0) }
         val shadowColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.10f)
-        val frostTint = if (useHardwareFrost) {
-            if (isDark) Color(0xFF1C1E24).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.68f)
-        } else {
-            if (isDark) Color(0xFF1C1E24).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.94f)
-        }
+        val frostBlurTint = if (isDark) Color(0xFF1C1E24).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.68f)
+        val frostOpaqueFallback = if (isDark) Color(0xFF1C1E24).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.94f)
         val frostBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
         val rimTop = Color.White.copy(alpha = if (isDark) 0.12f else 0.45f)
         val rimBottom = Color.White.copy(alpha = if (isDark) 0.03f else 0.12f)
@@ -1865,8 +1887,11 @@ fun Modifier.liquidGlass(
                     Modifier.onGloballyPositioned { coords ->
                         if (coords.isAttached) {
                             val p = coords.positionInWindow()
-                            frostPos[0] = p.x
-                            frostPos[1] = p.y
+                            if (frostPos[0] != p.x || frostPos[1] != p.y) {
+                                frostPos[0] = p.x
+                                frostPos[1] = p.y
+                                frostPosTick = (frostPosTick + 1) and 0x3FFFFFFF
+                            }
                         }
                     }
                 } else {
@@ -1889,8 +1914,11 @@ fun Modifier.liquidGlass(
             .then(
                 if (useHardwareFrost && backdrop != null && frostRenderer != null) {
                     Modifier.drawWithContent {
+                        @Suppress("UNUSED_VARIABLE")
+                        val tick = backdrop.drawTick + frostPosTick
                         val holder = backdrop.sourceHolder as? BackdropSourceHolder
                         val nativeCanvas = drawContext.canvas.nativeCanvas
+                        var drewBlur = false
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                             holder != null &&
                             backdrop.isReady &&
@@ -1914,12 +1942,19 @@ fun Modifier.liquidGlass(
                                 heightPx = size.height,
                                 pageBgArgb = pageBgArgb,
                             )
+                            drewBlur = true
                         }
-                        drawRect(if (!isLiquid) frostTint else baseColor.copy(alpha = (liquidAlpha * 0.72f).coerceIn(0.32f, 0.72f)))
+                        val fill = when {
+                            drewBlur && !isLiquid -> frostBlurTint
+                            drewBlur -> baseColor.copy(alpha = (liquidAlpha * 0.72f).coerceIn(0.32f, 0.72f))
+                            !isLiquid -> frostOpaqueFallback
+                            else -> baseColor.copy(alpha = liquidAlpha)
+                        }
+                        drawRect(fill)
                         drawContent()
                     }
                 } else if (!isLiquid) {
-                    Modifier.background(frostTint)
+                    Modifier.background(frostOpaqueFallback)
                 } else {
                     Modifier
                         .background(baseColor.copy(alpha = liquidAlpha))
@@ -1996,7 +2031,7 @@ fun Modifier.glassSelectionLens(
             }
             .drawWithContent {
                 @Suppress("UNUSED_VARIABLE")
-                val tick = posTick
+                val tick = backdrop.drawTick + posTick
                 val holder = backdrop.sourceHolder as? BackdropSourceHolder
                 val nativeCanvas = drawContext.canvas.nativeCanvas
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

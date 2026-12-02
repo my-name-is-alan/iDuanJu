@@ -807,7 +807,7 @@ class _IdjSlidingCapsuleRailState extends State<IdjSlidingCapsuleRail>
   @override
   void initState() {
     super.initState();
-    _fromIndex = widget.selectedIndex.clamp(0, math.max(0, widget.itemCount - 1));
+    _fromIndex = widget.selectedIndex.clamp(0, math.max(0, widget.itemCount - 1)).toInt();
     _toIndex = _fromIndex;
     _ac = AnimationController(
       vsync: this,
@@ -1023,12 +1023,16 @@ class _IdjSlidingCapsuleTabsState extends State<IdjSlidingCapsuleTabs>
           _ac.forward(from: 0.0);
         }
       });
-    } else if (countChanged || _ac.isCompleted) {
+    } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final measured = _measureItem(widget.selectedIndex);
         if (measured != null && measured != _toRect) {
-          _measureAndSnap();
+          if (_ac.isCompleted) {
+            _measureAndSnap();
+          } else {
+            setState(() => _toRect = measured);
+          }
         }
       });
     }
@@ -1225,7 +1229,8 @@ class _IdjReorderMotionItemState extends State<IdjReorderMotionItem>
       final ro = context.findRenderObject();
       if (ro is! RenderBox || !ro.hasSize || !ro.attached) return;
       final newRect = ro.localToGlobal(Offset.zero) & ro.size;
-      final curScroll = Scrollable.maybeOf(context)?.position.pixels;
+      final pos = Scrollable.maybeOf(context)?.position;
+      final curScroll = (pos != null && pos.hasPixels && pos.axis == Axis.vertical) ? pos.pixels : null;
       final prevRect = _lastGlobalRect;
       final prevScroll = _lastScrollPixels;
       _lastGlobalRect = newRect;

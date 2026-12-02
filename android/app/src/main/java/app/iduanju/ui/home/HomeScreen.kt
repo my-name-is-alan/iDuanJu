@@ -2695,17 +2695,18 @@ private fun homeShelfMeta(s: HGSeries): String {
 }
 
 private object HomeSharedCardGate {
-    var activeToken by mutableStateOf<Any?>(null)
+    var activeKey by mutableStateOf<String?>(null)
 }
 
 /** iOS HomePosterCard: 3:4 poster r10 + 0.6 border, 13 semibold 2 lines, 11 meta. */
 @Composable
 fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
     val c = IdjThemeColors
-    val cardToken = remember(s.seriesId) { Any() }
-    val shareActive = HomeSharedCardGate.activeToken === cardToken
+    val slotHash = androidx.compose.runtime.currentCompositeKeyHash
+    val cardKey = remember(slotHash, s.seriesId) { "$slotHash:${s.seriesId}" }
+    val shareActive by remember(cardKey) { derivedStateOf { HomeSharedCardGate.activeKey == cardKey } }
     Column(Modifier.pressClick(0.97f) {
-        HomeSharedCardGate.activeToken = cardToken
+        HomeSharedCardGate.activeKey = cardKey
         app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
         onOpen(s.seriesId)
     }) {

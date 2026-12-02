@@ -253,7 +253,7 @@ struct MusicNowPlayingView: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 14)
                     .onChanged { v in
-                        guard !showLyrics || isPadLandscape else { return }
+                        guard !showLyrics && !isPadLandscape else { return }
                         if !isDraggingDismiss {
                             guard v.translation.height > 0,
                                   abs(v.translation.height) > abs(v.translation.width) * 1.15 else { return }
@@ -287,21 +287,22 @@ struct MusicNowPlayingView: View {
                 isDraggingDismiss = false
                 interactiveDragProgress?.wrappedValue = 0
             }
+            .environment(\.colorScheme, .dark)
         }
         .sheet(isPresented: $showSignalSheet) {
-            signalPathSheet
+            signalPathSheet.preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showEffectsSheet) {
-            MusicEffectsSheet()
+            MusicEffectsSheet().preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showAlternativesSheet) {
-            alternativesSheet
+            alternativesSheet.preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showQueueSheet) {
-            queueSheet
+            queueSheet.preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showSleepSheet) {
-            sleepTimerSheet
+            sleepTimerSheet.preferredColorScheme(.dark)
         }
     }
 
