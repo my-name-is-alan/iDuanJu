@@ -11,7 +11,7 @@
   - CSS 生成的海报；
   - 模拟云端 `js/data/sync-engine.js`；
   - 拼音首字母搜索（见 §8 第 3 条）。
-- 原型代码不要改。对原型有疑问的，在实现计划里列出来。
+- 原型代码不要改。对原型有疑问的，写进最终报告。
 - 原型测试 `node --test 'prototypes/android-tv/tests/*.test.mjs'` 描述的行为，就是电视端插桩测试要复刻的行为（§6）。
 
 ## 1. 范围
@@ -41,7 +41,7 @@
 
 ## 2. 已定的技术决策
 
-这些决策不要自行改动。有异议的，在实现计划里提出，等确认后再做。
+这些决策不要自行改动。有异议的写进最终报告，实现时仍按这里执行。
 
 1. **同一个 APK。**
    - 在 `:app` 新增 `TvActivity`，代码放在 `app.iduanju.ui.tv` 包下。手机端的 `MainActivity` 不动。
@@ -162,10 +162,10 @@ adb shell input keyevent KEYCODE_DPAD_DOWN   # 手动走查：DPAD_* / DPAD_CENT
 
 - **testTag 一律用原型的焦点 key**，例如 `detail:play`、`detail:ep:3`、`player:seek`、`sync:now`、`rail:discover`。插桩测试用 `createAndroidComposeRule<TvActivity>()`，配合 `performKeyInput { pressKey(Key.DirectionDown) }` 发方向键，再用 `assertIsFocused()` 断言，测试结构与原型测试一一对应：
   - `TvMainPathTest`：对应 `keyboard-flow.test.mjs`。路径是 找剧 → 选集 → 播放 → 返回 → 续看，要断言返回后焦点回到那一集、续播秒数正确、逐级返回到找剧里原来那张卡。
-  - `TvSyncFlowTest`：对应 `sync-flow.test.mjs`。WebDAV 服务器按仓库测试规范用 Docker 起：
-    - 命令：`docker run --rm -d --name dev-webdav -p 127.0.0.1:8080:80 -e AUTH_TYPE=Basic -e USERNAME=demo -e PASSWORD=pass bytemark/webdav:2.4`；
-    - 模拟器里访问 `http://10.0.2.2:8080/`；
-    - 测完执行 `docker stop dev-webdav`。
+  - `TvSyncFlowTest`：对应 `sync-flow.test.mjs`。**不使用 Docker**：WebDAV 服务器用 OkHttp `MockWebServer`（`androidTestImplementation`，版本与工程里的 OkHttp 一致）在插桩测试进程内模拟。
+    - 用 Dispatcher 处理 `PROPFIND` / `MKCOL` / `GET` / `PUT`，`sync.idjbackup` 存在内存里，并校验 Basic 认证；
+    - 云端初始文件用 `AppBackup` 生成：内容是一份带有「另一台设备」进度的快照，用来复刻原型里 iPhone 那条进度；
+    - 测试结束时关闭服务器。
 - 测试数据必须固定：用仓库自带的示例插件或 debug 夹具（参考 `android/app/src/debug/java/app/iduanju/debug/`），不要依赖线上片源。
 - 每个里程碑都要附上模拟器截图，至少包括首页、详情选集、播放控件、同步页，与原型对应页面并排对比。
 
@@ -175,7 +175,7 @@ adb shell input keyevent KEYCODE_DPAD_DOWN   # 手动走查：DPAD_* / DPAD_CENT
 
 | 里程碑 | 内容 | 验收 |
 | --- | --- | --- |
-| M0 计划 | 只交实现计划，不写代码：文件清单、关键类签名、`HomeFeedState` 重构的边界、§8 各问题的处理建议 | 计划审阅通过 |
+| M0 计划 | 先把实现计划写到 `docs/tasks/android-tv.md`：文件清单、关键类签名、`HomeFeedState` 重构的边界。写完直接进入 M1，不必等待审阅 | 计划文件存在，后续实现与计划一致 |
 | M1 外壳 | `TvActivity`、manifest、TV 主题、TV NavHost、侧栏、焦点与返回的基础设施 | 模拟器的电视桌面出现入口；侧栏 4 项能切换；§4 第 4、7 条通过 |
 | M2 主路径 | 找剧、详情、选集、播放 | `TvMainPathTest` 通过；§4 第 1-3、5、8-12 条通过 |
 | M3 首页 | 抽出 `HomeFeedState`，实现电视首页 | 手机端 `HomeHeroLayoutTest` 等原有测试全部通过；电视首页与原型一致 |
@@ -183,15 +183,18 @@ adb shell input keyevent KEYCODE_DPAD_DOWN   # 手动走查：DPAD_* / DPAD_CENT
 | M5 我的 | 我的、历史、收藏、片源管理 | 删除 / 清空 / 开关后焦点落在相邻项；停用的片源在首页、搜索、找剧同步隐藏 |
 | M6 同步 | 同步页、屏幕键盘、自动同步、「接着看」 | `TvSyncFlowTest` 通过 |
 
-## 8. 待决问题
+## 8. 已定的产品决定
 
-以下问题在 M0 计划里给出建议，等确认后再实现，不要自行决定：
+以下决定已经确认，照此实现：
 
-1. **来源设备标注。** 原型会在继续观看上标「来自 iPhone」，但 `WatchProgress` 没有设备字段。加这个字段要改 `.idjbackup` 的跨端格式，iOS 也得同步改。第一版建议不做。
-2. **WebDAV 配置怎么输入。** 用屏幕键盘输入地址和密码很累。可选方案：沿用原型的屏幕键盘；或者电视显示二维码，由手机传配置过来（原版没有这个功能，属于新设计）。
-3. **搜索的中文输入。** 原型的拼音首字母匹配只对演示数据有效，真实插件的 `search` 接收中文关键词。可选：调起系统输入法（电视上的 Gboard）、语音搜索、结合 `suggestions` 联想。
-4. **TG 文件夹与频道工作台**在电视首页上，是只读展示还是不显示。
-5. **在首页按返回**：直接退出应用，还是先提示「再按一次退出」。
+1. **来源设备标注：第一版不做。** 原型会在继续观看上标「来自 iPhone」，但 `WatchProgress` 没有设备字段，加字段要改 `.idjbackup` 的跨端格式，iOS 也得跟着改。所以不改格式，也不显示「来自 iPhone」。
+2. **WebDAV 配置输入：沿用原型的屏幕键盘。** 保留快捷填充与快捷片段。不做扫码传配置。
+3. **搜索的中文输入：用系统输入法加联想。**
+   - 原型的拼音首字母匹配只对演示数据有效，真实插件的 `search` 接收中文关键词。
+   - 做法：搜索框获得焦点后按 OK，调起系统输入法；输入过程中用 `PluginVideo.suggestions` 给出联想；历史、搜索发现、秒选片源都沿用原型。
+   - 原型里的 A–Z 屏幕键盘不做。最终报告里要说明这一处与原型的差异。
+4. **TG 文件夹与频道工作台：只读展示。** 电视首页照常显示文件夹 Tab 与成员条，但不提供编辑、排序、隐私锁这些操作。
+5. **在首页按返回：再按一次退出。** 第一次按返回提示「再按一次返回键退出」，2 秒内再按一次才退出应用。
 
 ## 9. 规范与提交
 
