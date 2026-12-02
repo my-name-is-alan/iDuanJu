@@ -19,10 +19,12 @@ import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -87,7 +89,7 @@ internal object GlassOptics {
     /** Downsample factor for fill, panel, and edge blur cells (1/4 resolution). */
     const val CELL = 4
     /** Keep compact controls clear and give larger panels a broader fill blur. */
-    const val CONTROL_FILL_SIGMA_DP = 2.4f
+    const val CONTROL_FILL_SIGMA_DP = 4.2f
     const val FILL_SIGMA_DP = 16f
     /** Center blur for full panels and edge share factor. */
     const val PANEL_SIGMA_DP = 6.8f
@@ -138,13 +140,13 @@ class GlassBackdropState internal constructor(
     internal val defaultBackground: Color = Color.Unspecified,
 ) {
     internal val sourceHolder: Any? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) BackdropSourceHolder() else null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) BackdropSourceHolder() else null
 
     internal var sourceOriginInWindow: Offset = Offset.Zero
         private set
-    internal var sourceSize: IntSize = IntSize.Zero
+    internal var sourceSize: IntSize by mutableStateOf(IntSize.Zero)
         private set
-    internal var hasRecorded: Boolean = false
+    internal var hasRecorded: Boolean by mutableStateOf(false)
         private set
     /** True while [glassBackdropSource] is actively recording into [sourceHolder]; prevents cyclic RenderNode draws. */
     internal var isRecording: Boolean = false
@@ -152,19 +154,12 @@ class GlassBackdropState internal constructor(
     @ColorInt internal var lastBackgroundArgb: Int =
         if (defaultBackground != Color.Unspecified) defaultBackground.toArgb() else AndroidColor.TRANSPARENT
 
-    private var consumerCount: Int = 0
-
-    /**
-     * Draw-only invalidation counter. Read ONLY inside consumer draw blocks; incremented by
-     * [glassBackdropSource] when a new frame is recorded while consumers are active.
-     */
-    internal var drawTick: Int by mutableIntStateOf(0)
-        private set
+    private var consumerCount: Int by mutableIntStateOf(0)
 
     val hasActiveConsumers: Boolean get() = consumerCount > 0
 
     val isReady: Boolean
-        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             hasRecorded && sourceSize.width > 0 && sourceSize.height > 0
 
     internal fun attachConsumer() {
@@ -178,33 +173,52 @@ class GlassBackdropState internal constructor(
     internal fun updateSourceCoordinates(coords: LayoutCoordinates) {
         if (!coords.isAttached) return
         sourceOriginInWindow = coords.positionInWindow()
-        sourceSize = coords.size
+        if (sourceSize != coords.size) sourceSize = coords.size
     }
 
     internal fun markRecorded(width: Int, height: Int) {
-        hasRecorded = width > 0 && height > 0
-        if (consumerCount > 0) {
-            drawTick = (drawTick + 1) and 0x3FFFFFFF
+        val ready = width > 0 && height > 0
+        if (hasRecorded != ready) hasRecorded = ready
+    }
+
+    internal fun dispose() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (sourceHolder as? BackdropSourceHolder)?.dispose()
         }
+        hasRecorded = false
     }
 }
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@RequiresApi(Build.VERSION_CODES.S)
 internal class BackdropSourceHolder {
     val node: RenderNode = RenderNode("idj-glass-backdrop")
+    fun dispose() {
+        node.discardDisplayList()
+    }
 }
 
-/** Remembers a [GlassBackdropState] for a local or root backdrop host. */
+/** Remembers a stable [GlassBackdropState] for a local or root backdrop host. */
 @Composable
 fun rememberGlassBackdrop(
     backgroundColor: Color = Color.Unspecified,
-): GlassBackdropState = remember(backgroundColor) { GlassBackdropState(backgroundColor) }
+): GlassBackdropState {
+    val state = remember { GlassBackdropState(backgroundColor) }
+    SideEffect {
+        if (backgroundColor != Color.Unspecified) {
+            state.lastBackgroundArgb = backgroundColor.toArgb()
+        }
+    }
+    DisposableEffect(state) {
+        onDispose { state.dispose() }
+    }
+    return state
+}
 
 /**
  * Records this composable subtree into [state] so sibling or overlay [Modifier.liquidGlass]
- * surfaces can sample and refract it in real time on API 33+.
+ * surfaces can sample and blur/refract it in real time on API 31+ (AGSL on API 33+, hardware blur on API 31-32 / FROSTED).
  *
- * When API <= 32, hardware acceleration is unavailable, or [GlassStylePref.style] != [GlassStyle.LIQUID],
+ * When API < 31, hardware acceleration is unavailable, or no consumer is attached,
  * this modifier adds zero offscreen recording overhead.
  */
 fun Modifier.glassBackdropSource(
@@ -213,8 +227,7 @@ fun Modifier.glassBackdropSource(
 ): Modifier = this
     .onGloballyPositioned { coords -> state.updateSourceCoordinates(coords) }
     .drawWithContent {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            GlassStylePref.style == GlassStyle.LIQUID &&
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             state.hasActiveConsumers &&
             !state.isRecording &&
             size.width >= 1f && size.height >= 1f
@@ -278,6 +291,15 @@ internal class GlassLayers(private val density: Float) {
     private val blurRadii = FloatArray(5) { Float.NaN }
     private val copyRecordedW = IntArray(5)
     private val copyRecordedH = IntArray(5)
+
+    fun dispose() {
+        half.discardDisplayList()
+        fill.discardDisplayList()
+        low.discardDisplayList()
+        high.discardDisplayList()
+        glow.discardDisplayList()
+        edge.discardDisplayList()
+    }
 
     val halfCell = FloatArray(4)
     val fillCell = FloatArray(4)
@@ -809,8 +831,8 @@ internal class GlassSheet(
                     float3 face(float3 c) {
                         float luma = dot(c, LUMA);
                         float3 chroma = c - luma;
-                        float grey = 0.18 + luma * (0.86 - 0.04 * luma);
-                        float gain = 1.16 + 0.10 * luma;
+                        float grey = 0.28 + luma * (0.74 - 0.04 * luma);
+                        float gain = 1.08 + 0.08 * luma;
                         return clamp(grey + chroma * gain, 0.0, 1.0);
                     }
                 """
@@ -982,7 +1004,7 @@ internal class GlassSheet(
             """
 
             // Keep the refracted sample dominant at the rim and soften the center behind labels.
-            val controlBlur = "mix(0.06, 0.28, smoothstep(1.0, 9.5, deep))"
+            val controlBlur = "mix(0.18, 0.46, smoothstep(1.0, 9.5, deep))"
             val sampleBaseBlock = if (layered && panel) """
                 float t = clamp((m - 64.0) * 0.01041667, 0.0, 1.0);
                 float t2 = clamp((m - 64.0) * 0.025, 0.0, 1.0);
@@ -1124,9 +1146,11 @@ internal class GlassSheet(
 
                     float2 q = p;
                     if (-d < height) {
-                        float amount = min(m * 0.5, 60.0) * density;
+                        float amount = min(m * 0.5, 48.0) * density;
                         float u = 1.0 - clamp(-d / height, 0.0, 1.0);
-                        q = p - n * (amount * (1.0 - sqrt(max(1.0 - u * u, 0.0))));
+                        // Dampen vertical refraction to prevent horizontal text beneath top/bottom rims from smearing into vertical streaks.
+                        float2 refractN = float2(n.x, n.y * 0.42);
+                        q = p - refractN * (amount * (1.0 - sqrt(max(1.0 - u * u, 0.0))));
                     }
 
                     $sampleBaseBlock
@@ -1524,6 +1548,62 @@ private class LiquidGlassSurfaceRenderer(density: Float, dark: Boolean, shadow: 
             canvas.restore()
         }
     }
+    fun dispose() {
+        layers.dispose()
+        outNode.discardDisplayList()
+    }
+}
+
+/** Per-consumer API 31+ hardware frosted blur renderer for FROSTED style and API 31-32 LIQUID fallback. */
+@RequiresApi(Build.VERSION_CODES.S)
+private class FrostedBlurRenderer(density: Float) {
+    private val blurNode = RenderNode("idj-frosted-blur")
+    private val blurRadiusPx = (18f * density).coerceAtLeast(1f)
+    private var cachedW = -1
+    private var cachedH = -1
+
+    fun draw(
+        canvas: AndroidCanvas,
+        sourceNode: RenderNode,
+        relLeft: Float,
+        relTop: Float,
+        widthPx: Float,
+        heightPx: Float,
+        @ColorInt pageBgArgb: Int,
+    ) {
+        val w = ceil(widthPx).toInt().coerceAtLeast(1)
+        val h = ceil(heightPx).toInt().coerceAtLeast(1)
+        val pad = ceil(blurRadiusPx * 1.5f).toInt()
+        val srcW = w + pad * 2
+        val srcH = h + pad * 2
+        if (srcW != cachedW || srcH != cachedH) {
+            blurNode.setPosition(0, 0, srcW, srcH)
+            blurNode.setRenderEffect(
+                RenderEffect.createBlurEffect(blurRadiusPx, blurRadiusPx, Shader.TileMode.CLAMP)
+            )
+            cachedW = srcW
+            cachedH = srcH
+        }
+        val rec = blurNode.beginRecording(srcW, srcH)
+        try {
+            rec.drawColor(pageBgArgb)
+            rec.translate(-(relLeft - pad), -(relTop - pad))
+            rec.drawRenderNode(sourceNode)
+        } finally {
+            blurNode.endRecording()
+        }
+        canvas.save()
+        try {
+            canvas.translate(-pad.toFloat(), -pad.toFloat())
+            canvas.drawRenderNode(blurNode)
+        } finally {
+            canvas.restore()
+        }
+    }
+
+    fun dispose() {
+        blurNode.discardDisplayList()
+    }
 }
 
 /** Per-consumer API 33+ clear selection lens renderer. */
@@ -1602,6 +1682,10 @@ private class GlassLensRenderer(density: Float, dark: Boolean) {
             canvas.restore()
         }
     }
+
+    fun dispose() {
+        outNode.discardDisplayList()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1640,10 +1724,6 @@ fun Modifier.liquidGlass(
     val useAgsl = isLiquid && backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     if (useAgsl && backdrop != null) {
-        DisposableEffect(backdrop) {
-            backdrop.attachConsumer()
-            onDispose { backdrop.detachConsumer() }
-        }
         val renderer = remember(density) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 LiquidGlassSurfaceRenderer(density, isDark, shadow)
@@ -1651,7 +1731,18 @@ fun Modifier.liquidGlass(
                 null
             }
         }
+        DisposableEffect(backdrop, renderer) {
+            backdrop.attachConsumer()
+            onDispose {
+                backdrop.detachConsumer()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    renderer?.dispose()
+                }
+            }
+        }
         val posHolder = remember { floatArrayOf(0f, 0f) }
+        val clipPath = remember { android.graphics.Path() }
+        val clipRect = remember { RectF() }
 
         // Blend optional tint + strength veil so labels over imagery remain legible.
         val veilTintAlpha = ((if (isDark) 0.44f else 0.40f) * (1f - effectiveStrength)).coerceAtLeast(veil * 0.72f)
@@ -1676,11 +1767,9 @@ fun Modifier.liquidGlass(
                 }
             }
             .drawWithContent {
-                // Subscribe to draw-only invalidation when the backdrop records a new frame.
-                @Suppress("UNUSED_VARIABLE")
-                val tick = backdrop.drawTick
                 val holder = backdrop.sourceHolder as? BackdropSourceHolder
                 val nativeCanvas = drawContext.canvas.nativeCanvas
+                val cornerPx = shape.topStart.toPx(size, this)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     renderer != null &&
                     holder != null &&
@@ -1689,7 +1778,6 @@ fun Modifier.liquidGlass(
                     nativeCanvas.isHardwareAccelerated &&
                     size.width >= 1f && size.height >= 1f
                 ) {
-                    val cornerPx = shape.topStart.toPx(size, this)
                     val relLeft = posHolder[0] - backdrop.sourceOriginInWindow.x
                     val relTop = posHolder[1] - backdrop.sourceOriginInWindow.y
                     val pageBgArgb = if (AndroidColor.alpha(backdrop.lastBackgroundArgb) == 255) {
@@ -1711,9 +1799,17 @@ fun Modifier.liquidGlass(
                         tintColor = combinedTint.toArgb(),
                         pageBgArgb = pageBgArgb,
                     )
-                    drawContent()
+                    clipPath.rewind()
+                    clipRect.set(0f, 0f, size.width, size.height)
+                    clipPath.addRoundRect(clipRect, cornerPx, cornerPx, android.graphics.Path.Direction.CW)
+                    nativeCanvas.save()
+                    try {
+                        nativeCanvas.clipPath(clipPath)
+                        drawContent()
+                    } finally {
+                        nativeCanvas.restore()
+                    }
                 } else {
-                    val cornerPx = shape.topStart.toPx(size, this)
                     drawRoundRect(
                         color = fallbackFill,
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx),
@@ -1729,16 +1825,54 @@ fun Modifier.liquidGlass(
             }
             .then(if (!backdrop.isReady) Modifier.border(0.6.dp, rimBrush, shape) else Modifier)
     } else {
-        // Fallback path for API <= 32, null backdrop, or FROSTED style.
+        // API 31+ hardware frosted blur when backdrop is available (covers FROSTED on API 31+ and LIQUID on API 31-32);
+        // translucent fallback when backdrop is null or API < 31.
+        val useHardwareFrost = backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val frostRenderer = if (useHardwareFrost) {
+            remember(density) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) FrostedBlurRenderer(density) else null
+            }
+        } else {
+            null
+        }
+        if (useHardwareFrost && backdrop != null) {
+            DisposableEffect(backdrop, frostRenderer) {
+                backdrop.attachConsumer()
+                onDispose {
+                    backdrop.detachConsumer()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        frostRenderer?.dispose()
+                    }
+                }
+            }
+        }
+        val frostPos = remember { floatArrayOf(0f, 0f) }
         val shadowColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.10f)
-        val frostFallback = if (isDark) Color(0xFF1C1E24).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.94f)
-        val frostBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+        val frostTint = if (useHardwareFrost) {
+            if (isDark) Color(0xFF1C1E24).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.68f)
+        } else {
+            if (isDark) Color(0xFF1C1E24).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.94f)
+        }
+        val frostBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
         val rimTop = Color.White.copy(alpha = if (isDark) 0.12f else 0.45f)
         val rimBottom = Color.White.copy(alpha = if (isDark) 0.03f else 0.12f)
         val sheer = if (isDark) (0.76f + (0.42f - 0.76f) * effectiveStrength) else (0.84f + (0.56f - 0.84f) * effectiveStrength)
         val liquidAlpha = (sheer * fallbackAlpha / 0.90f).coerceIn(maxOf(0.28f, veil.coerceAtMost(0.90f)), 0.90f)
 
         this
+            .then(
+                if (useHardwareFrost) {
+                    Modifier.onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            val p = coords.positionInWindow()
+                            frostPos[0] = p.x
+                            frostPos[1] = p.y
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .then(
                 if (shadow && shadowRadius > 0.dp) {
                     Modifier.shadow(
@@ -1753,8 +1887,39 @@ fun Modifier.liquidGlass(
             )
             .clip(shape)
             .then(
-                if (!isLiquid) {
-                    Modifier.background(frostFallback)
+                if (useHardwareFrost && backdrop != null && frostRenderer != null) {
+                    Modifier.drawWithContent {
+                        val holder = backdrop.sourceHolder as? BackdropSourceHolder
+                        val nativeCanvas = drawContext.canvas.nativeCanvas
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            holder != null &&
+                            backdrop.isReady &&
+                            !backdrop.isRecording &&
+                            nativeCanvas.isHardwareAccelerated &&
+                            size.width >= 1f && size.height >= 1f
+                        ) {
+                            val relLeft = frostPos[0] - backdrop.sourceOriginInWindow.x
+                            val relTop = frostPos[1] - backdrop.sourceOriginInWindow.y
+                            val pageBgArgb = if (AndroidColor.alpha(backdrop.lastBackgroundArgb) == 255) {
+                                backdrop.lastBackgroundArgb
+                            } else {
+                                c.bg.toArgb() or (0xFF shl 24)
+                            }
+                            frostRenderer.draw(
+                                canvas = nativeCanvas,
+                                sourceNode = holder.node,
+                                relLeft = relLeft,
+                                relTop = relTop,
+                                widthPx = size.width,
+                                heightPx = size.height,
+                                pageBgArgb = pageBgArgb,
+                            )
+                        }
+                        drawRect(if (!isLiquid) frostTint else baseColor.copy(alpha = (liquidAlpha * 0.72f).coerceIn(0.32f, 0.72f)))
+                        drawContent()
+                    }
+                } else if (!isLiquid) {
+                    Modifier.background(frostTint)
                 } else {
                     Modifier
                         .background(baseColor.copy(alpha = liquidAlpha))
@@ -1798,15 +1963,20 @@ fun Modifier.glassSelectionLens(
     val useLens = isLiquid && backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     if (useLens && backdrop != null) {
-        DisposableEffect(backdrop) {
-            backdrop.attachConsumer()
-            onDispose { backdrop.detachConsumer() }
-        }
         val renderer = remember(density) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 GlassLensRenderer(density, isDark)
             } else {
                 null
+            }
+        }
+        DisposableEffect(backdrop, renderer) {
+            backdrop.attachConsumer()
+            onDispose {
+                backdrop.detachConsumer()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    renderer?.dispose()
+                }
             }
         }
         val posHolder = remember { floatArrayOf(0f, 0f) }
@@ -1826,7 +1996,7 @@ fun Modifier.glassSelectionLens(
             }
             .drawWithContent {
                 @Suppress("UNUSED_VARIABLE")
-                val tick = backdrop.drawTick + posTick
+                val tick = posTick
                 val holder = backdrop.sourceHolder as? BackdropSourceHolder
                 val nativeCanvas = drawContext.canvas.nativeCanvas
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

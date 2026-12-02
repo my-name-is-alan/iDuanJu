@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -41,6 +42,11 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -263,7 +269,9 @@ fun RootScreen(initialRoute: String? = null) {
                         NavHost(
                             nav,
                             startDestination = "home",
-                            modifier = Modifier.weight(1f).fillMaxHeight().glassBackdropSource(rootBackdrop, rootBg),
+                            modifier = Modifier.weight(1f).fillMaxHeight().then(
+                                if (metrics.useRail) Modifier else Modifier.glassBackdropSource(rootBackdrop, rootBg)
+                            ),
                             // Directional tab transitions + continuity push/pop (respects LocalReduceMotion).
                             // Keep underlying page 100% opaque when popping back from dark player / manga reader.
                             enterTransition = {
@@ -376,7 +384,7 @@ fun RootScreen(initialRoute: String? = null) {
                         composable("sources") { app.iduanju.ui.profile.SourcesScreen(onBack = { nav.popBackStack() }) }
                         composable("plugins") { app.iduanju.ui.profile.PluginsScreen(onBack = { nav.popBackStack() }) }
                         composable("content-filter") { app.iduanju.ui.profile.ContentFilterScreen(onBack = { nav.popBackStack() }) }
-                        composable("novel") { app.iduanju.novel.NovelScreen(onBack = { nav.popBackStack() }, embedded = true, onFullScreenChange = { novelImmersive = it }) }
+                        composable("novel") { app.iduanju.novel.NovelScreen(onBack = { nav.popBackStack() }, embedded = true, isRootTab = true, onFullScreenChange = { novelImmersive = it }) }
                         composable("music") { app.iduanju.music.MusicHomePage(isRootTab = true, onBack = { nav.popBackStack() }) }
                         composable("music/daily") { app.iduanju.music.MusicDailyRecScreen(onBack = { nav.popBackStack() }) }
                         composable("music/settings") { app.iduanju.music.MusicSettingsScreen(onBack = { nav.popBackStack() }) }
@@ -787,9 +795,17 @@ private fun SwipeableGlassTabBar(
                             var canceled = false
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null) {
+                                    canceled = true
+                                    break
+                                }
                                 if (!change.pressed) {
-                                    change.consume()
+                                    if (change.isConsumed) {
+                                        canceled = true
+                                    } else {
+                                        change.consume()
+                                    }
                                     break
                                 }
                                 val curX = change.position.x
@@ -808,10 +824,6 @@ private fun SwipeableGlassTabBar(
                                 }
                                 if (abs(curX - down.position.x) > 4f) {
                                     change.consume()
-                                }
-                                if (change.isConsumed && !change.pressed) {
-                                    canceled = true
-                                    break
                                 }
                             }
                             val target = hoveredIdx
@@ -838,6 +850,15 @@ private fun SwipeableGlassTabBar(
                         Modifier
                             .weight(1f)
                             .height(48.dp)
+                            .focusable()
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Tab
+                                this.selected = on
+                                onClick(label = label) {
+                                    latestOnSelect(i)
+                                    true
+                                }
+                            }
                             .graphicsLayer {
                                 scaleX = glyphZoom
                                 scaleY = glyphZoom

@@ -90,7 +90,7 @@ object GlassStylePref {
     }
 
     var style: GlassStyle by mutableStateOf(
-        prefs?.getString(KEY, null)?.let { n -> GlassStyle.entries.firstOrNull { it.name == n } } ?: GlassStyle.FROSTED,
+        prefs?.getString(KEY, null)?.let { n -> GlassStyle.entries.firstOrNull { it.name == n } } ?: GlassStyle.LIQUID,
     )
         private set
 

@@ -23,6 +23,7 @@ struct RootTabView: View {
     @ObservedObject private var gate = SourceGate.shared
     @State private var tab: Int
     @State private var previousTab: Int
+    @State private var outgoingTab: Int = -1
     @State private var tabDirection: CGFloat = 0
     @State private var mountedTabs: Set<Int>
     @State private var paths = [NavigationPath(), NavigationPath(), NavigationPath(), NavigationPath(), NavigationPath(), NavigationPath(), NavigationPath()]
@@ -136,8 +137,12 @@ struct RootTabView: View {
                         let oldIdx = navItems.firstIndex(where: { $0.id == previousTab }) ?? previousTab
                         let newIdx = navItems.firstIndex(where: { $0.id == next }) ?? next
                         tabDirection = newIdx >= oldIdx ? 1 : -1
+                        outgoingTab = previousTab
                         previousTab = next
                         mountedTabs.insert(next)
+                    }
+                    .compatOnChange(of: musicPlayer.showFullPlayer) { open in
+                        if open { musicDragProgress = 0 }
                     }
                     .compatOnChange(of: gate.showMusicTab) { on in
                         if !on && tab == Self.musicTabId { tab = 0 }
@@ -161,7 +166,7 @@ struct RootTabView: View {
                     }
                     .animation(DS.motion(DS.select, reduce: reduceMotion), value: showRail)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: rootCorner, style: .continuous))
+                .modifier(OptionalCornerClip(radius: rootCorner))
                 .scaleEffect(rootScale)
                 .overlay {
                     if rootDim > 0.001 {
@@ -204,7 +209,7 @@ struct RootTabView: View {
     private func tabSlot<V: View>(_ idx: Int, reserveBottomBar: Bool, leadingRail: CGFloat, @ViewBuilder content: () -> V) -> some View {
         if mountedTabs.contains(idx) || tab == idx {
             let active = tab == idx
-            let slideOffset: CGFloat = (active || reduceMotion) ? 0 : (idx == previousTab ? -tabDirection * 18 : tabDirection * 18)
+            let slideOffset: CGFloat = (active || reduceMotion) ? 0 : (idx == outgoingTab ? -tabDirection * 18 : tabDirection * 18)
             Stack(path: $paths[idx], reserveBottomBar: reserveBottomBar, leadingRail: leadingRail, content: content)
                 .environment(\.rootTabActive, active)
                 .opacity(active ? 1 : 0)
@@ -213,6 +218,17 @@ struct RootTabView: View {
                 .zIndex(active ? 1 : 0)
                 .allowsHitTesting(active)
                 .accessibilityHidden(!active)
+        }
+    }
+}
+
+private struct OptionalCornerClip: ViewModifier {
+    let radius: CGFloat
+    func body(content: Content) -> some View {
+        if radius > 0.5 {
+            content.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        } else {
+            content
         }
     }
 }

@@ -1880,7 +1880,6 @@ fun ReaderMusicMiniBar(modifier: Modifier = Modifier) {
 
     Row(
         modifier = modifier
-            .continuitySharedBounds("music-container-${track.id}")
             .height(44.dp)
             .clip(CircleShape)
             .background(Color(0xE6121218))
@@ -1894,7 +1893,7 @@ fun ReaderMusicMiniBar(modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            YMCoverImage(track.coverURL, Modifier.size(30.dp).continuitySharedElement("music-cover-${track.id}"), isCircle = true)
+            YMCoverImage(track.coverURL, Modifier.size(30.dp), isCircle = true)
             Column(Modifier.weight(1f)) {
                 Text(
                     track.title,
@@ -1903,14 +1902,13 @@ fun ReaderMusicMiniBar(modifier: Modifier = Modifier) {
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.continuitySharedElement("music-title-${track.id}"),
                 )
                 Text(track.artist, fontSize = 10.5.sp, color = Color.White.copy(alpha = 0.68f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         IconButton(
             onClick = { player.togglePlayPause() },
-            modifier = Modifier.size(32.dp).continuitySharedElement("music-play-${track.id}"),
+            modifier = Modifier.size(32.dp),
         ) {
             Icon(if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "播放/暂停", tint = Color.White, modifier = Modifier.size(18.dp))
         }

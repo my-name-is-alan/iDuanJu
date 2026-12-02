@@ -447,12 +447,11 @@ fun GlassToastHost(modifier: Modifier = Modifier, backdrop: GlassBackdropState? 
         if (msg != null) { delay(msg.durationMs); if (GlassToast.current === msg) GlassToast.current = null }
     }
     val reduceMotion = LocalReduceMotion.current
-    val resolvedBackdrop = backdrop ?: LocalGlassBackdrop.current
     AnimatedVisibility(msg != null, modifier, enter = Motion.riseEnter(reduceMotion), exit = Motion.riseExit(reduceMotion)) {
         val m = last[0] ?: return@AnimatedVisibility
         val c = IdjThemeColors
         Row(
-            Modifier.widthIn(max = 420.dp).glassSurface(CircleShapeCorner, backdrop = resolvedBackdrop, shadowRadius = 16.dp, fallbackAlpha = 0.94f)
+            Modifier.widthIn(max = 420.dp).glassSurface(CircleShapeCorner, backdrop = backdrop, shadowRadius = 16.dp, fallbackAlpha = 0.94f)
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 .padding(horizontal = 18.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),

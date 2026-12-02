@@ -253,6 +253,7 @@ struct MusicNowPlayingView: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 14)
                     .onChanged { v in
+                        guard !showLyrics || isPadLandscape else { return }
                         if !isDraggingDismiss {
                             guard v.translation.height > 0,
                                   abs(v.translation.height) > abs(v.translation.width) * 1.15 else { return }
@@ -286,7 +287,6 @@ struct MusicNowPlayingView: View {
                 isDraggingDismiss = false
                 interactiveDragProgress?.wrappedValue = 0
             }
-            .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showSignalSheet) {
             signalPathSheet

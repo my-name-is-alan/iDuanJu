@@ -254,12 +254,10 @@ class _IdjRectMorphOverlayState extends State<IdjRectMorphOverlay>
 
                 final t = IdjMotion.continuityCurve.transform(raw);
 
-                // Asymmetric fade driven by the SAME eased spatial progress `t`:
-                // outgoing preview fades in 0-30% of travel, incoming content fades in 48-100%.
-                final exitOpacity = (1.0 - (t / IdjMotion.exitFadeEnd)).clamp(0.0, 1.0);
-                final enterOpacity = ((t - IdjMotion.enterFadeStart) /
-                        (1.0 - IdjMotion.enterFadeStart))
-                    .clamp(0.0, 1.0);
+                // Smooth cross-dissolve driven by the SAME eased spatial progress `t` with no empty gap:
+                // outgoing preview fades in 0-35%, incoming content is mounted early and fades in 25-85%.
+                final exitOpacity = (1.0 - (t / 0.35)).clamp(0.0, 1.0).toDouble();
+                final enterOpacity = ((t - 0.25) / 0.60).clamp(0.0, 1.0).toDouble();
 
                 final origin = _activeOriginRect;
                 final double tx;
@@ -330,10 +328,9 @@ class _IdjRectMorphOverlayState extends State<IdjRectMorphOverlay>
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                // Incoming panel content fades in after 48% travel.
-                                if (enterOpacity > 0.001)
-                                  Opacity(
-                                    opacity: enterOpacity,
+                                // Mount incoming content early so layout is ready before fade-in begins.
+                                Opacity(
+                                  opacity: enterOpacity,
                                     child: child ?? const SizedBox.shrink(),
                                   ),
                                 // Outgoing origin preview fades out in first 30% travel.
@@ -652,12 +649,14 @@ Future<T?> showIdjCornerMenu<T>({
         final openLeft = globalPosition.dx + maxWidth + edgePad > screen.width;
         final openUp = globalPosition.dy + estHeight + edgePad > screen.height;
 
-        final left = openLeft
-            ? (globalPosition.dx - maxWidth).clamp(edgePad, math.max(edgePad, screen.width - maxWidth - edgePad))
-            : globalPosition.dx.clamp(edgePad, math.max(edgePad, screen.width - minWidth - edgePad));
-        final top = openUp
-            ? (globalPosition.dy - estHeight).clamp(edgePad, math.max(edgePad, screen.height - estHeight - edgePad))
-            : globalPosition.dy.clamp(edgePad, math.max(edgePad, screen.height - estHeight - edgePad));
+        final left = (openLeft
+                ? (globalPosition.dx - maxWidth).clamp(edgePad, math.max(edgePad, screen.width - maxWidth - edgePad))
+                : globalPosition.dx.clamp(edgePad, math.max(edgePad, screen.width - minWidth - edgePad)))
+            .toDouble();
+        final top = (openUp
+                ? (globalPosition.dy - estHeight).clamp(edgePad, math.max(edgePad, screen.height - estHeight - edgePad))
+                : globalPosition.dy.clamp(edgePad, math.max(edgePad, screen.height - estHeight - edgePad)))
+            .toDouble();
 
         final originAlignment = Alignment(openLeft ? 1.0 : -1.0, openUp ? 1.0 : -1.0);
 
@@ -675,7 +674,7 @@ Future<T?> showIdjCornerMenu<T>({
               top: top,
               child: AnimatedBuilder(
                 animation: animation,
-                builder: (_, __) {
+                builder: (_, _) {
                   final raw = animation.value;
                   final t = reduced ? raw : IdjMotion.continuityCurve.transform(raw);
                   final panel = Material(
@@ -820,12 +819,12 @@ class _IdjSlidingCapsuleRailState extends State<IdjSlidingCapsuleRail>
   @override
   void didUpdateWidget(covariant IdjSlidingCapsuleRail oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final safeNext = widget.selectedIndex.clamp(0, math.max(0, widget.itemCount - 1));
+    final safeNext = widget.selectedIndex.clamp(0, math.max(0, widget.itemCount - 1)).toInt();
     if (safeNext != _toIndex) {
       // Interruptible: start from current visual position if mid-flight.
       final curT = IdjMotion.continuityCurve.transform(_ac.value);
       final visualIdx = lerpDouble(_fromIndex.toDouble(), _toIndex.toDouble(), curT) ?? _toIndex.toDouble();
-      _fromIndex = visualIdx.round().clamp(0, math.max(0, widget.itemCount - 1));
+      _fromIndex = visualIdx.round().clamp(0, math.max(0, widget.itemCount - 1)).toInt();
       _toIndex = safeNext;
       _ac.duration = IdjMotion.resolveDuration(
         context,
@@ -859,7 +858,7 @@ class _IdjSlidingCapsuleRailState extends State<IdjSlidingCapsuleRail>
             child: IgnorePointer(
               child: AnimatedBuilder(
                 animation: _ac,
-                builder: (_, __) {
+                builder: (_, _) {
                   final raw = _ac.value;
                   final t = reduced ? 1.0 : IdjMotion.continuityCurve.transform(raw);
                   final y = lerpDouble(_fromIndex * stride, _toIndex * stride, t)!;
@@ -1024,8 +1023,14 @@ class _IdjSlidingCapsuleTabsState extends State<IdjSlidingCapsuleTabs>
           _ac.forward(from: 0.0);
         }
       });
-    } else if (countChanged) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _measureAndSnap());
+    } else if (countChanged || _ac.isCompleted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final measured = _measureItem(widget.selectedIndex);
+        if (measured != null && measured != _toRect) {
+          _measureAndSnap();
+        }
+      });
     }
   }
 
@@ -1066,7 +1071,7 @@ class _IdjSlidingCapsuleTabsState extends State<IdjSlidingCapsuleTabs>
               child: IgnorePointer(
                 child: AnimatedBuilder(
                   animation: _ac,
-                  builder: (_, __) {
+                  builder: (_, _) {
                     final raw = _ac.value;
                     final t = reduced ? 1.0 : IdjMotion.continuityCurve.transform(raw);
                     final rect = Rect.lerp(_fromRect ?? _toRect, _toRect, t) ?? _toRect!;
@@ -1209,6 +1214,8 @@ class _IdjReorderMotionItemState extends State<IdjReorderMotionItem>
     _scheduleMeasure(animateFromOld: false);
   }
 
+  double? _lastScrollPixels;
+
   void _scheduleMeasure({required bool animateFromOld}) {
     if (_pendingMeasure) return;
     _pendingMeasure = true;
@@ -1218,8 +1225,11 @@ class _IdjReorderMotionItemState extends State<IdjReorderMotionItem>
       final ro = context.findRenderObject();
       if (ro is! RenderBox || !ro.hasSize || !ro.attached) return;
       final newRect = ro.localToGlobal(Offset.zero) & ro.size;
+      final curScroll = Scrollable.maybeOf(context)?.position.pixels;
       final prevRect = _lastGlobalRect;
+      final prevScroll = _lastScrollPixels;
       _lastGlobalRect = newRect;
+      _lastScrollPixels = curScroll;
 
       if (!animateFromOld || prevRect == null) return;
       if (IdjMotion.isReducedMotion(context)) {
@@ -1227,7 +1237,8 @@ class _IdjReorderMotionItemState extends State<IdjReorderMotionItem>
         _ac.value = 1.0;
         return;
       }
-      final dy = prevRect.top - newRect.top;
+      final scrollDelta = (curScroll != null && prevScroll != null) ? (curScroll - prevScroll) : 0.0;
+      final dy = (prevRect.top - newRect.top) - scrollDelta;
       if (dy.abs() > 0.5 && dy.abs() < 480.0) {
         _startDy = dy;
         _ac.duration = IdjMotion.reorder;

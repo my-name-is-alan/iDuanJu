@@ -110,7 +110,6 @@ internal fun BoxScope.PanelHost(
         val maxW = when { centered -> 540.dp; side -> if (dims.tablet) 380.dp else 340.dp; else -> 520.dp }
         val maxH = when { centered -> metrics.heightDp * 0.80f; side -> metrics.heightDp * 0.86f; danmaku -> metrics.heightDp * 0.48f; else -> metrics.heightDp * 0.74f }
         // Grids and channel lists scroll themselves; everything else scrolls as one column.
-        val lazy = shown == PlayerPanel.Episodes || shown == PlayerPanel.Channels || shown == PlayerPanel.Guide
         Column(
             Modifier.widthIn(max = maxW).fillMaxWidth().heightIn(max = maxH.dp)
                 // One glass layer over the video. LIQUID: lens glass plus a smoke layer so the text stays legible over
@@ -120,7 +119,6 @@ internal fun BoxScope.PanelHost(
                     activeOverlay = if (liquid) Color.Black.copy(alpha = if (danmaku) 0.28f else 0.40f) else Color.Black.copy(alpha = 0.10f))
                 .pointerInput(Unit) { detectTapGestures { } }
                 .semantics { paneTitle = panelName(shown) }
-                .then(if (lazy) Modifier else Modifier.verticalScroll(rememberScrollState()))
                 .padding(start = if (centered) 20.dp else 16.dp, end = if (centered) 20.dp else 16.dp, top = if (centered) 20.dp else 16.dp, bottom = if (centered) 18.dp else 14.dp),
         ) {
             AnimatedContent(
@@ -132,7 +130,9 @@ internal fun BoxScope.PanelHost(
                 },
                 label = "playerPanelSwitch",
             ) { activePanel ->
-                Column(Modifier.fillMaxWidth()) {
+                val scrollable = activePanel != PlayerPanel.Episodes &&
+                    activePanel != PlayerPanel.Channels && activePanel != PlayerPanel.Guide
+                Column((if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier).fillMaxWidth()) {
                     when (activePanel) {
                         PlayerPanel.Episodes -> EpisodesPanel(session, onPick = { session.select(it); ui.panel = null }, onSeason = { ui.panel = null; onSwitchSeries(it) })
                         PlayerPanel.Speed -> SpeedPanel(session) { ui.panel = null }

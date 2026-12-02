@@ -2694,11 +2694,18 @@ private fun homeShelfMeta(s: HGSeries): String {
     return if (parts.isEmpty()) (if (s.playCount > 0) DS.count(s.playCount) + "热度" else HomeFmt.meta(s)) else parts.joinToString(" · ")
 }
 
+private object HomeSharedCardGate {
+    var activeToken by mutableStateOf<Any?>(null)
+}
+
 /** iOS HomePosterCard: 3:4 poster r10 + 0.6 border, 13 semibold 2 lines, 11 meta. */
 @Composable
 fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
     val c = IdjThemeColors
+    val cardToken = remember(s.seriesId) { Any() }
+    val shareActive = HomeSharedCardGate.activeToken === cardToken
     Column(Modifier.pressClick(0.97f) {
+        HomeSharedCardGate.activeToken = cardToken
         app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
         onOpen(s.seriesId)
     }) {
@@ -2706,7 +2713,7 @@ fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(3f / 4f)
-                .continuitySharedElement("poster-${s.seriesId}")
+                .then(if (shareActive) Modifier.continuitySharedElement("poster-${s.seriesId}") else Modifier)
                 .clip(RoundedCornerShape(10.dp))
                 .background(c.glass)
                 .border(0.6.dp, c.text.copy(0.12f), RoundedCornerShape(10.dp)),
@@ -2722,7 +2729,7 @@ fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             lineHeight = 17.sp,
-            modifier = Modifier.padding(top = 7.dp).continuitySharedElement("title-${s.seriesId}"),
+            modifier = Modifier.padding(top = 7.dp).then(if (shareActive) Modifier.continuitySharedElement("title-${s.seriesId}") else Modifier),
         )
         val meta = HomeFmt.meta(s)
         if (meta.isNotEmpty()) Text(meta, color = c.secondary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
