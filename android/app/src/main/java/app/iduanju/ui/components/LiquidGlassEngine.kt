@@ -1410,11 +1410,13 @@ internal class GlassLens(
                 float2 outward = roundedGradQ(relA, qA);
                 float shift = depth * t * t;
                 float2 way = outward * shift;
+                float mag = 1.0 - 0.12 * clamp(depth / max(radiusA, 1.0), 0.0, 1.0);
+                float2 sampleP = centerA + relA * mag;
 
                 float3 color = float3(
-                    content.eval(p - way * (1.0 + dispersion)).r,
-                    content.eval(p - way).g,
-                    content.eval(p - way * (1.0 - dispersion)).b
+                    content.eval(sampleP - way * (1.0 + dispersion)).r,
+                    content.eval(sampleP - way).g,
+                    content.eval(sampleP - way * (1.0 - dispersion)).b
                 );
                 color.g = clamp(color.g + cyan * 0.18 * t, 0.0, 1.0);
                 color.b = clamp(color.b + cyan * 0.30 * t, 0.0, 1.0);
@@ -1788,6 +1790,8 @@ fun Modifier.glassSelectionLens(
     dark: Boolean? = null,
     tint: Color = Color.Transparent,
     lensStrength: Float = 1f,
+    offsetXPx: () -> Float = { 0f },
+    offsetYPx: () -> Float = { 0f },
 ): Modifier = composed {
     val c = IdjThemeColors
     val isDark = dark ?: c.dark
@@ -1809,7 +1813,7 @@ fun Modifier.glassSelectionLens(
         }
         val posHolder = remember { floatArrayOf(0f, 0f) }
         var posTick by remember { mutableIntStateOf(0) }
-        val defaultTint = if (tint.alpha > 0f) tint else Color.White.copy(alpha = if (isDark) 0.14f else 0.42f)
+        val fallbackTint = if (tint.alpha > 0f) tint else Color.White.copy(alpha = if (isDark) 0.14f else 0.42f)
 
         this
             .onGloballyPositioned { coords ->
@@ -1836,8 +1840,8 @@ fun Modifier.glassSelectionLens(
                     size.width >= 1f && size.height >= 1f
                 ) {
                     val cornerPx = shape.topStart.toPx(size, this)
-                    val relLeft = posHolder[0] - backdrop.sourceOriginInWindow.x
-                    val relTop = posHolder[1] - backdrop.sourceOriginInWindow.y
+                    val relLeft = posHolder[0] + offsetXPx() - backdrop.sourceOriginInWindow.x
+                    val relTop = posHolder[1] + offsetYPx() - backdrop.sourceOriginInWindow.y
                     val pageBgArgb = if (AndroidColor.alpha(backdrop.lastBackgroundArgb) == 255) {
                         backdrop.lastBackgroundArgb
                     } else {
@@ -1854,14 +1858,14 @@ fun Modifier.glassSelectionLens(
                         density = density,
                         dark = isDark,
                         strength = lensStrength,
-                        tintColor = defaultTint.toArgb(),
+                        tintColor = tint.toArgb(),
                         pageBgArgb = pageBgArgb,
                     )
                     drawContent()
                 } else {
                     val cornerPx = shape.topStart.toPx(size, this)
                     drawRoundRect(
-                        color = defaultTint,
+                        color = fallbackTint,
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(cornerPx, cornerPx),
                     )
                     drawContent()

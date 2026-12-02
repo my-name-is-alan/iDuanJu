@@ -11,7 +11,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,6 +64,7 @@ import app.iduanju.ui.components.LocalReduceMotion
 import app.iduanju.ui.components.LocalSharedTransitionScope
 import app.iduanju.ui.components.Motion
 import app.iduanju.ui.components.glassBackdropSource
+import app.iduanju.ui.components.glassSelectionLens
 import app.iduanju.ui.components.rememberGlassBackdrop
 import app.iduanju.ui.components.rememberSystemReduceMotion
 import app.iduanju.ui.detail.DetailScreen
@@ -73,7 +75,9 @@ import app.iduanju.ui.search.SearchScreen
 import app.iduanju.ui.theme.IdjThemeColors
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** The root tab pages: they cross-fade, everything else is pushed. */
 private val RootRoutes = setOf("home", "tvbox", "category", "music", "novel", "profile")
@@ -608,18 +612,21 @@ private fun SwipeableGlassTabBar(
     val haptic = LocalHapticFeedback.current
     val reduceMotion = LocalReduceMotion.current
 
-    var isDragging by remember { mutableStateOf(false) }
+    var isPressed by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(selected.toFloat()) }
     var hoveredIdx by remember { mutableIntStateOf(selected) }
+    var smoothedVx by remember { mutableFloatStateOf(0f) }
     val latestSelected by rememberUpdatedState(selected)
     val latestOnSelect by rememberUpdatedState(onSelect)
 
     val leftEdge = remember { Animatable(selected.toFloat()) }
     val rightEdge = remember { Animatable((selected + 1).toFloat()) }
+    val dockLensBackdrop = rememberGlassBackdrop(c.bg)
 
-    LaunchedEffect(selected, isDragging, reduceMotion) {
-        if (!isDragging) {
+    LaunchedEffect(selected, isPressed, reduceMotion) {
+        if (!isPressed) {
             hoveredIdx = selected
+            smoothedVx = 0f
             val targetLeft = selected.toFloat()
             val targetRight = (selected + 1).toFloat()
             if (reduceMotion) {
@@ -640,51 +647,79 @@ private fun SwipeableGlassTabBar(
         }
     }
 
-    val activeTab = if (isDragging) hoveredIdx else selected
-    val dragLift by animateFloatAsState(
-        targetValue = if (isDragging) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 480f),
-        label = "dockIndicatorLift",
+    val activeTab = if (isPressed) hoveredIdx else selected
+    val liftProgress by animateFloatAsState(
+        targetValue = if (isPressed && !reduceMotion) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "dockLensLift",
     )
     val dragPositionWeight by animateFloatAsState(
-        targetValue = if (isDragging) 1f else 0f,
-        animationSpec = if (isDragging || reduceMotion) snap() else tween(Motion.CAPSULE, easing = Motion.ContinuityEase),
-        label = "dockIndicatorSettle",
+        targetValue = if (isPressed && !reduceMotion) 1f else 0f,
+        animationSpec = if (isPressed || reduceMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 360f),
+        label = "dockLensSettle",
     )
+    val dockPressScale by animateFloatAsState(
+        targetValue = if (isPressed && !reduceMotion) 1.018f else 1f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.76f, stiffness = 420f),
+        label = "dockBarPressScale",
+    )
+    val velocityStretch by animateFloatAsState(
+        targetValue = if (isPressed && !reduceMotion) (1f + (abs(smoothedVx) / 2400f).coerceIn(0f, 0.24f)) else 1f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.68f, stiffness = 440f),
+        label = "dockLensVelocityStretch",
+    )
+
     val markColor = if (c.dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.085f)
     val markRim = remember(c.dark) {
         Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.27f else 0.58f), Color.Transparent))
     }
-    val liftGloss = remember(c.dark) {
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.22f else 0.42f), Color.Transparent))
-    }
 
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Box(
+        val density = LocalDensity.current
+        BoxWithConstraints(
             Modifier
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
-                .height(58.dp)
-                .ymDockSurface(DockPillShape, shadowElevation = 18.dp)
-                .padding(5.dp),
-            contentAlignment = Alignment.Center,
+                .height(58.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            BoxWithConstraints(
-                Modifier.fillMaxSize(),
+            val count = items.size.coerceAtLeast(1)
+            val innerWidth = (maxWidth - 10.dp).coerceAtLeast(1.dp)
+            val slotWidth = innerWidth / count
+            val slotWidthPx = with(density) { slotWidth.toPx() }.coerceAtLeast(1f)
+            val padPx = with(density) { 5.dp.toPx() }
+            val maxIdx = (count - 1).toFloat()
+
+            val currentSlotPos = run {
+                val l = leftEdge.value.coerceIn(0f, maxIdx)
+                val r = rightEdge.value.coerceIn(l + 0.5f, count.toFloat())
+                val resting = l + ((r - l).coerceAtLeast(1f) - 1f) * 0.5f
+                val weight = if (isPressed) 1f else dragPositionWeight
+                resting + (dragFraction - resting) * weight
+            }
+
+            // Layer 1: Dock glass surface + resting inset selection + icons (recorded as lens source)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = dockPressScale
+                        scaleY = dockPressScale
+                    }
+                    .glassBackdropSource(dockLensBackdrop, c.bg)
+                    .ymDockSurface(DockPillShape, shadowElevation = 18.dp)
+                    .padding(5.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                val count = items.size.coerceAtLeast(1)
-                val slotWidth = maxWidth / count
-                val slotWidthPx = with(LocalDensity.current) { slotWidth.toPx() }.coerceAtLeast(1f)
-                val maxIdx = (count - 1).toFloat()
-
+                // Resting inset selection mark (fades out cleanly as the top crystal lens lifts)
                 Box(
                     Modifier
                         .width(slotWidth)
                         .height(48.dp)
                         .graphicsLayer {
                             transformOrigin = TransformOrigin.Center
+                            alpha = (1f - liftProgress * 1.15f).coerceIn(0f, 1f)
                             if (reduceMotion) {
                                 translationX = activeTab.coerceIn(0, count - 1) * slotWidthPx
                                 scaleX = 1f
@@ -694,69 +729,93 @@ private fun SwipeableGlassTabBar(
                                 val r = rightEdge.value.coerceIn(l + 0.5f, count.toFloat())
                                 val span = (r - l).coerceAtLeast(1f)
                                 val extraStretch = (span - 1f).coerceIn(0f, 1.5f)
-                                // ~15% mid-flight height squeeze at peak stretch
                                 val squeezeY = 1f - 0.15f * (extraStretch / 0.85f).coerceIn(0f, 1f)
-                                val dragWeight = if (isDragging) 1f else dragPositionWeight
                                 val restingPosition = l + (span - 1f) * 0.5f
-                                translationX = (restingPosition + (dragFraction - restingPosition) * dragWeight) * slotWidthPx
-                                val liftScale = 1f + 0.04f * dragLift
-                                scaleX = span + (liftScale - span) * dragWeight
-                                scaleY = squeezeY + (liftScale - squeezeY) * dragWeight
+                                translationX = (restingPosition + (dragFraction - restingPosition) * dragPositionWeight) * slotWidthPx
+                                scaleX = span + (1f - span) * dragPositionWeight
+                                scaleY = squeezeY + (1f - squeezeY) * dragPositionWeight
                             }
                         }
                         .clip(DockPillShape)
                         .background(markColor)
                         .border(0.5.dp, markRim, DockPillShape),
-                ) {
-                    Box(Modifier.matchParentSize().graphicsLayer { alpha = dragLift.coerceIn(0f, 1f) }.background(liftGloss))
-                }
+                )
 
                 Row(
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(count, slotWidthPx) {
+                        .pointerInput(count, slotWidthPx, padPx, reduceMotion) {
                             if (count <= 1) return@pointerInput
-                            detectHorizontalDragGestures(
-                                onDragStart = { startOffset ->
-                                    isDragging = true
-                                    val idx = (startOffset.x / slotWidthPx).toInt().coerceIn(0, count - 1)
-                                    dragFraction = (startOffset.x / slotWidthPx - 0.5f).coerceIn(0f, maxIdx)
-                                    if (idx != hoveredIdx) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val downX = (down.position.x).coerceIn(0f, count * slotWidthPx)
+                                val downIdx = (downX / slotWidthPx).toInt().coerceIn(0, count - 1)
+                                isPressed = true
+                                smoothedVx = 0f
+                                dragFraction = (downX / slotWidthPx - 0.5f).coerceIn(0f, maxIdx)
+                                hoveredIdx = downIdx
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+
+                                var lastX = down.position.x
+                                var lastTimeMs = down.uptimeMillis
+                                var canceled = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
                                     }
-                                    hoveredIdx = idx
-                                },
-                                onHorizontalDrag = { change, _ ->
-                                    change.consume()
-                                    val x = change.position.x
-                                    dragFraction = (x / slotWidthPx - 0.5f).coerceIn(0f, maxIdx)
-                                    val idx = (x / slotWidthPx).toInt().coerceIn(0, count - 1)
+                                    val curX = change.position.x
+                                    val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
+                                    val instVx = ((curX - lastX) / dtMs) * 1000f
+                                    smoothedVx = smoothedVx * 0.65f + instVx * 0.35f
+                                    lastX = curX
+                                    lastTimeMs = change.uptimeMillis
+
+                                    val clampedX = curX.coerceIn(0f, count * slotWidthPx)
+                                    dragFraction = (clampedX / slotWidthPx - 0.5f).coerceIn(0f, maxIdx)
+                                    val idx = (clampedX / slotWidthPx).toInt().coerceIn(0, count - 1)
                                     if (idx != hoveredIdx) {
                                         hoveredIdx = idx
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
-                                },
-                                onDragEnd = {
-                                    val target = hoveredIdx
-                                    isDragging = false
-                                    if (target != latestSelected) latestOnSelect(target)
-                                },
-                                onDragCancel = {
-                                    isDragging = false
+                                    if (abs(curX - down.position.x) > 4f) {
+                                        change.consume()
+                                    }
+                                    if (change.isConsumed && !change.pressed) {
+                                        canceled = true
+                                        break
+                                    }
+                                }
+                                val target = hoveredIdx
+                                isPressed = false
+                                smoothedVx = 0f
+                                if (!canceled) {
+                                    latestOnSelect(target)
+                                } else {
                                     hoveredIdx = latestSelected
-                                },
-                            )
+                                }
+                            }
                         },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     items.forEachIndexed { i, (label, icon) ->
                         val on = i == activeTab
+                        val prox = if (!reduceMotion && liftProgress > 0.01f) {
+                            (1f - abs(currentSlotPos - i)).coerceIn(0f, 1f) * liftProgress
+                        } else {
+                            0f
+                        }
+                        val glyphZoom = 1f + 0.08f * prox
                         Box(
                             Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .clip(DockPillShape)
-                                .clickable { latestOnSelect(i) },
+                                .graphicsLayer {
+                                    scaleX = glyphZoom
+                                    scaleY = glyphZoom
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -773,6 +832,33 @@ private fun SwipeableGlassTabBar(
                         }
                     }
                 }
+            }
+
+            // Layer 2: Unclipped floating crystal magnifying lens drawn ABOVE icons while pressed/sliding
+            if (!reduceMotion && liftProgress > 0.01f) {
+                val lensX = padPx + currentSlotPos * slotWidthPx
+                val liftScaleX = (1f + 0.22f * liftProgress) * velocityStretch
+                val liftScaleY = (1f + 0.28f * liftProgress) / sqrt(velocityStretch.coerceAtLeast(1f))
+                Box(
+                    Modifier
+                        .width(slotWidth)
+                        .height(48.dp)
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin.Center
+                            translationX = lensX
+                            scaleX = liftScaleX
+                            scaleY = liftScaleY
+                            alpha = liftProgress.coerceIn(0f, 1f)
+                            clip = false
+                        }
+                        .glassSelectionLens(
+                            backdrop = dockLensBackdrop,
+                            shape = DockPillShape,
+                            tint = Color.Transparent,
+                            lensStrength = liftProgress.coerceIn(0f, 1f),
+                            offsetXPx = { lensX },
+                        ),
+                )
             }
         }
     }
