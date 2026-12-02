@@ -192,6 +192,84 @@ final class PluginTests: XCTestCase {
         await expectCode("E_INTERNAL") { try await p.call("pages", [:]) }
     }
 
+    @MainActor
+    func testPluginRichDetailBlocksAreOrderedAndLegacyStillWorks() async throws {
+        let id = "com.test.richdetail"
+        let manifest = Self.manifest(id: id, http: ["example.com"], type: "video", caps: ["home", "category", "detail", "play"])
+        let source = #"""
+        export default {
+          async home() {
+            return {
+              categories: [
+                { id: 'home', name: '首页', group: '首页', isHome: true },
+                { id: 'jrgb', name: '今日大瓜', group: '今日大瓜' }
+              ],
+              items: []
+            };
+          },
+          async category() { return { items: [], hasMore: false }; },
+          async detail({ id }) {
+            if (id === 'legacy') return { title: 'Legacy', desc: 'Legacy description', lines: [] };
+            return {
+              title: 'Rich',
+              blocks: [
+                { type: 'text', text: 'Heading', style: 'heading' },
+                { type: 'image', url: 'https://example.com/1.jpg', caption: 'First image' },
+                {
+                  type: 'video',
+                  url: 'https://example.com/1.m3u8',
+                  format: 'hls',
+                  poster: 'https://example.com/1.jpg',
+                  headers: { Referer: 'https://example.com/' }
+                },
+                { type: 'text', text: 'Body paragraph' }
+              ],
+              lines: []
+            };
+          },
+          async play() { return { streams: [] }; }
+        };
+        """#
+        let bundle = PluginBundle(manifest: manifest, files: [manifest.entry: source])
+        let pending = try PluginInstaller.prepare(bundle: try JSONEncoder().encode(bundle), origin: "test:rich-detail")
+        try PluginStore.shared.commit(pending)
+        defer { PluginStore.shared.uninstall(id) }
+        NetGuard.resolverOverride = { _ in ["93.184.216.34"] }
+
+        let provider = JSVideoProvider(source: .plugin(id))
+        _ = try await provider.list(SiteCategory(id: JSVideoProvider.homeID, title: "推荐", path: JSVideoProvider.homeID), page: 1)
+        XCTAssertEqual(provider.categories.map(\.id), ["home", "jrgb"], "an explicit isHome tab must suppress the synthetic 推荐 tab")
+        XCTAssertEqual(provider.categories.map(\.title), ["首页", "今日大瓜"])
+
+        let rich = try await provider.detail(HGSeries(source: .plugin(id), seriesId: "rich", title: "Rich", cover: ""))
+        XCTAssertEqual(rich.blocks.count, 4)
+        guard rich.blocks.count == 4 else { return }
+        guard case .text(let heading, .heading) = rich.blocks[0].content else {
+            return XCTFail("first block should be a heading")
+        }
+        XCTAssertEqual(heading, "Heading")
+        guard case .image(let image, let caption) = rich.blocks[1].content else {
+            return XCTFail("second block should be an image")
+        }
+        XCTAssertTrue(image.hasPrefix(PluginMedia.scheme))
+        XCTAssertEqual(caption, "First image")
+        guard case .video(let stream, let poster, _) = rich.blocks[2].content else {
+            return XCTFail("third block should be a video")
+        }
+        XCTAssertEqual(stream.url, "https://example.com/1.m3u8")
+        XCTAssertEqual(stream.kind, .hls)
+        XCTAssertEqual(stream.headers["Referer"], "https://example.com/")
+        XCTAssertTrue(poster.hasPrefix(PluginMedia.scheme))
+        guard case .text(let body, .body) = rich.blocks[3].content else {
+            return XCTFail("fourth block should be body text")
+        }
+        XCTAssertEqual(body, "Body paragraph")
+
+        let legacy = try await provider.detail(HGSeries(source: .plugin(id), seriesId: "legacy", title: "Legacy", cover: ""))
+        XCTAssertTrue(legacy.blocks.isEmpty)
+        XCTAssertEqual(legacy.desc, "Legacy description")
+    }
+
     // MARK: host API
 
     func testCSSSelectorsAndHTML() async throws {
