@@ -621,7 +621,6 @@ private fun SwipeableGlassTabBar(
 
     val leftEdge = remember { Animatable(selected.toFloat()) }
     val rightEdge = remember { Animatable((selected + 1).toFloat()) }
-    val dockLensBackdrop = rememberGlassBackdrop(c.bg)
 
     LaunchedEffect(selected, isPressed, reduceMotion) {
         if (!isPressed) {
@@ -699,7 +698,7 @@ private fun SwipeableGlassTabBar(
                 resting + (dragFraction - resting) * weight
             }
 
-            // Layer 1: Dock glass surface + resting inset selection + icons (recorded as lens source)
+            // Layer 1: Outer dock Liquid Glass surface + resting inset selection mark
             Box(
                 Modifier
                     .fillMaxSize()
@@ -707,12 +706,10 @@ private fun SwipeableGlassTabBar(
                         scaleX = dockPressScale
                         scaleY = dockPressScale
                     }
-                    .glassBackdropSource(dockLensBackdrop, c.bg)
                     .ymDockSurface(DockPillShape, shadowElevation = 18.dp)
                     .padding(5.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                // Resting inset selection mark (fades out cleanly as the top crystal lens lifts)
                 Box(
                     Modifier
                         .width(slotWidth)
@@ -740,101 +737,9 @@ private fun SwipeableGlassTabBar(
                         .background(markColor)
                         .border(0.5.dp, markRim, DockPillShape),
                 )
-
-                Row(
-                    Modifier
-                        .fillMaxSize()
-                        .pointerInput(count, slotWidthPx, padPx, reduceMotion) {
-                            if (count <= 1) return@pointerInput
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val downX = (down.position.x).coerceIn(0f, count * slotWidthPx)
-                                val downIdx = (downX / slotWidthPx).toInt().coerceIn(0, count - 1)
-                                isPressed = true
-                                smoothedVx = 0f
-                                dragFraction = (downX / slotWidthPx - 0.5f).coerceIn(0f, maxIdx)
-                                hoveredIdx = downIdx
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-
-                                var lastX = down.position.x
-                                var lastTimeMs = down.uptimeMillis
-                                var canceled = false
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) {
-                                        change.consume()
-                                        break
-                                    }
-                                    val curX = change.position.x
-                                    val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
-                                    val instVx = ((curX - lastX) / dtMs) * 1000f
-                                    smoothedVx = smoothedVx * 0.65f + instVx * 0.35f
-                                    lastX = curX
-                                    lastTimeMs = change.uptimeMillis
-
-                                    val clampedX = curX.coerceIn(0f, count * slotWidthPx)
-                                    dragFraction = (clampedX / slotWidthPx - 0.5f).coerceIn(0f, maxIdx)
-                                    val idx = (clampedX / slotWidthPx).toInt().coerceIn(0, count - 1)
-                                    if (idx != hoveredIdx) {
-                                        hoveredIdx = idx
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    if (abs(curX - down.position.x) > 4f) {
-                                        change.consume()
-                                    }
-                                    if (change.isConsumed && !change.pressed) {
-                                        canceled = true
-                                        break
-                                    }
-                                }
-                                val target = hoveredIdx
-                                isPressed = false
-                                smoothedVx = 0f
-                                if (!canceled) {
-                                    latestOnSelect(target)
-                                } else {
-                                    hoveredIdx = latestSelected
-                                }
-                            }
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    items.forEachIndexed { i, (label, icon) ->
-                        val on = i == activeTab
-                        val prox = if (!reduceMotion && liftProgress > 0.01f) {
-                            (1f - abs(currentSlotPos - i)).coerceIn(0f, 1f) * liftProgress
-                        } else {
-                            0f
-                        }
-                        val glyphZoom = 1f + 0.08f * prox
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .graphicsLayer {
-                                    scaleX = glyphZoom
-                                    scaleY = glyphZoom
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                icon(on)
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    label,
-                                    color = if (on) c.accent else c.text.copy(alpha = 0.62f),
-                                    fontSize = 10.sp,
-                                    fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
             }
 
-            // Layer 2: Unclipped floating crystal magnifying lens drawn ABOVE icons while pressed/sliding
+            // Layer 2: Unclipped floating crystal lens BETWEEN dock surface and icons (refracts page & rim with chromatic dispersion)
             if (!reduceMotion && liftProgress > 0.01f) {
                 val lensX = padPx + currentSlotPos * slotWidthPx
                 val liftScaleX = (1f + 0.22f * liftProgress) * velocityStretch
@@ -852,13 +757,106 @@ private fun SwipeableGlassTabBar(
                             clip = false
                         }
                         .glassSelectionLens(
-                            backdrop = dockLensBackdrop,
+                            backdrop = LocalGlassBackdrop.current,
                             shape = DockPillShape,
-                            tint = Color.Transparent,
+                            tint = if (c.dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.22f),
                             lensStrength = liftProgress.coerceIn(0f, 1f),
-                            offsetXPx = { lensX },
                         ),
                 )
+            }
+
+            // Layer 3: Razor-sharp tab icons & labels ON TOP of the crystal lens (with press-down + 1:1 slide gesture)
+            Row(
+                Modifier
+                    .fillMaxSize()
+                    .padding(5.dp)
+                    .pointerInput(count, slotWidthPx, padPx, reduceMotion) {
+                        if (count <= 1) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downX = down.position.x.coerceIn(0f, count * slotWidthPx)
+                            val downIdx = (downX / slotWidthPx).toInt().coerceIn(0, count - 1)
+                            isPressed = true
+                            smoothedVx = 0f
+                            dragFraction = (downX / slotWidthPx - 0.5f).coerceIn(0f, maxIdx)
+                            hoveredIdx = downIdx
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+
+                            var lastX = down.position.x
+                            var lastTimeMs = down.uptimeMillis
+                            var canceled = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                val curX = change.position.x
+                                val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
+                                val instVx = ((curX - lastX) / dtMs) * 1000f
+                                smoothedVx = smoothedVx * 0.65f + instVx * 0.35f
+                                lastX = curX
+                                lastTimeMs = change.uptimeMillis
+
+                                val clampedX = curX.coerceIn(0f, count * slotWidthPx)
+                                dragFraction = (clampedX / slotWidthPx - 0.5f).coerceIn(0f, maxIdx)
+                                val idx = (clampedX / slotWidthPx).toInt().coerceIn(0, count - 1)
+                                if (idx != hoveredIdx) {
+                                    hoveredIdx = idx
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                if (abs(curX - down.position.x) > 4f) {
+                                    change.consume()
+                                }
+                                if (change.isConsumed && !change.pressed) {
+                                    canceled = true
+                                    break
+                                }
+                            }
+                            val target = hoveredIdx
+                            isPressed = false
+                            smoothedVx = 0f
+                            if (!canceled) {
+                                latestOnSelect(target)
+                            } else {
+                                hoveredIdx = latestSelected
+                            }
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items.forEachIndexed { i, (label, icon) ->
+                    val on = i == activeTab
+                    val prox = if (!reduceMotion && liftProgress > 0.01f) {
+                        (1f - abs(currentSlotPos - i)).coerceIn(0f, 1f) * liftProgress
+                    } else {
+                        0f
+                    }
+                    val glyphZoom = 1f + 0.10f * prox
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .graphicsLayer {
+                                scaleX = glyphZoom
+                                scaleY = glyphZoom
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            icon(on)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                label,
+                                color = if (on) c.accent else c.text.copy(alpha = 0.62f),
+                                fontSize = 10.sp,
+                                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

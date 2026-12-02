@@ -1327,8 +1327,8 @@ internal class GlassLens(
         aB = (shape.bounds.bottom - originY).toFloat()
         aRad = shape.radius
         val thickness = shape.bounds.height().toFloat().coerceAtLeast(1f)
-        band = max(min(thickness * 0.3f, 18f * density), 0.0001f)
-        depth = min(thickness * 0.375f, 22f * density)
+        band = max(min(thickness * 0.24f, 13f * density), 0.0001f)
+        depth = min(thickness * 0.26f, 15f * density)
         highlight = min(thickness * 0.22f, 3.6f * density)
     }
 
@@ -1340,8 +1340,8 @@ internal class GlassLens(
         shader.setFloatUniform("radiusA", aRad)
         shader.setFloatUniform("invBand", 1f / band)
         shader.setFloatUniform("depth", depth * strength)
-        shader.setFloatUniform("dispersion", 0.04f)
-        shader.setFloatUniform("cyan", 0.10f * strength)
+        shader.setFloatUniform("dispersion", 0.075f)
+        shader.setFloatUniform("cyan", 0.14f * strength)
         shader.setColorUniform("tint", tintColor)
         val rimAlpha = (if (dark) 0.34f else 0.72f) * strength
         shader.setFloatUniform("rim", 1f, 1f, 1f, rimAlpha)
@@ -1410,13 +1410,11 @@ internal class GlassLens(
                 float2 outward = roundedGradQ(relA, qA);
                 float shift = depth * t * t;
                 float2 way = outward * shift;
-                float mag = 1.0 - 0.12 * clamp(depth / max(radiusA, 1.0), 0.0, 1.0);
-                float2 sampleP = centerA + relA * mag;
 
                 float3 color = float3(
-                    content.eval(sampleP - way * (1.0 + dispersion)).r,
-                    content.eval(sampleP - way).g,
-                    content.eval(sampleP - way * (1.0 - dispersion)).b
+                    content.eval(p - way * (1.0 + dispersion)).r,
+                    content.eval(p - way).g,
+                    content.eval(p - way * (1.0 - dispersion)).b
                 );
                 color.g = clamp(color.g + cyan * 0.18 * t, 0.0, 1.0);
                 color.b = clamp(color.b + cyan * 0.30 * t, 0.0, 1.0);
