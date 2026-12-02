@@ -18,7 +18,7 @@ const handleKeydown = (event) => {
     event.preventDefault();
     return;
   }
-  if (Router.dispatchKey(event)) {
+  if (Overlay.dispatchKey(event) || Router.dispatchKey(event)) {
     event.preventDefault();
     return;
   }
@@ -41,6 +41,28 @@ const handlePointerFocus = (event) => {
   if (target && Focus.inScope(target) && target !== Focus.current()) Focus.focus(target);
 };
 
+/** 合并后重绘当前页；播放中、弹层打开或焦点在侧栏时不打扰，下次进入页面自然生效。 */
+const refreshAfterSync = () => {
+  const isUndisturbed = !Overlay.topRoot() && Router.top()?.name !== 'player' && !Rail.contains(Focus.current());
+  if (isUndisturbed) Router.refresh();
+};
+
+/** 原版自动多端同步：启动与切到后台时双向合并（需在 WebDAV 页开启）。 */
+const runAutoSync = async () => {
+  const result = await Sync.autoSyncIfNeeded();
+  if (!result) return;
+  Toast.show(result.isError ? `自动同步失败：${result.message}` : `已自动同步 · ${result.message}`);
+  refreshAfterSync();
+};
+
+const startAutoSync = () => {
+  const trigger = () => runAutoSync().catch((error) => console.warn(`自动同步异常：${error.message}`));
+  trigger();
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) trigger();
+  });
+};
+
 /** 挂载侧栏、弹层与提示，启动路由并开始监听遥控器按键。 */
 const boot = () => {
   const stage = document.querySelector('.stage');
@@ -51,6 +73,7 @@ const boot = () => {
   Router.start({ hostElement: stage.querySelector('.screens'), railElement: rail, initialTab: 'home' });
   document.addEventListener('keydown', handleKeydown);
   document.addEventListener('click', handlePointerFocus, true);
+  startAutoSync();
 };
 
 document.addEventListener('DOMContentLoaded', boot);

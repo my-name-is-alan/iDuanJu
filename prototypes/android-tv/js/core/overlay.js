@@ -14,10 +14,11 @@ const Overlay = (() => {
 
   /**
    * 打开一个弹层面板。
-   * @param {{ title: string, subtitle?: string, content: HTMLElement[], variant?: 'side'|'center' }} options
+   * @param {{ title: string, subtitle?: string, content: HTMLElement[], variant?: 'side'|'center', onKey?: (event: KeyboardEvent) => boolean }} options
+   *   onKey：弹层优先处理按键（如文字输入接收物理键盘），返回 true 表示已处理
    * @returns {{ close: Function, panel: HTMLElement }}
    */
-  const open = ({ title, subtitle, content, variant = 'side' }) => {
+  const open = ({ title, subtitle, content, variant = 'side', onKey }) => {
     const panel = h(`section.sheet.is-${variant}`, { attrs: { role: 'dialog', 'aria-label': title } }, [
       h('header.sheet-header', {}, [
         h('h2.sheet-title', { text: title }),
@@ -26,7 +27,7 @@ const Overlay = (() => {
       ...content
     ]);
     const root = h(`div.overlay-layer.is-${variant}`, {}, [panel]);
-    const layer = { root, returnKey: Focus.currentKey() };
+    const layer = { root, returnKey: Focus.currentKey(), onKey };
     layers.push(layer);
     host.append(root);
     Router.syncScopes();
@@ -85,7 +86,8 @@ const Overlay = (() => {
     menu,
     confirm,
     closeTop,
-    topRoot: () => layers.at(-1)?.root ?? null
+    topRoot: () => layers.at(-1)?.root ?? null,
+    dispatchKey: (event) => Boolean(layers.at(-1)?.onKey?.(event))
   };
 })();
 

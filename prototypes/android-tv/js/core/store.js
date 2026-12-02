@@ -3,6 +3,7 @@
 const Store = (() => {
   const STORAGE_PREFIX = 'idj-tv-prototype:v1:';
   const MAX_SEARCH_HISTORY = 10;
+  const LOCAL_DEVICE = '这台电视';
   const sessionCache = new Map();
   let hasWarned = false;
 
@@ -48,15 +49,27 @@ const Store = (() => {
     }
   };
 
-  /** @typedef {{ showId: string, episode: number, position: number, duration: number, updatedAt: number }} Progress */
+  /** @typedef {{ showId: string, episode: number, position: number, duration: number, updatedAt: number, device: string }} Progress */
+  /** @typedef {{ history: Object<string, Progress>, favorites: Array<{ showId: string, addedAt: number }>, tombstones: { history: Object<string, number>, favorites: Object<string, number> } }} Library */
+
+  const EMPTY_TOMBSTONES = { history: {}, favorites: {} };
+
+  /** 删除留下墓碑（删除时间），多端同步时比墓碑旧的记录不会被同步回来。 */
+  const buryAll = (kind, showIds) => {
+    const tombstones = read('tombstones', EMPTY_TOMBSTONES);
+    const now = Date.now();
+    const buried = Object.fromEntries(showIds.map((showId) => [showId, now]));
+    write('tombstones', { ...tombstones, [kind]: { ...tombstones[kind], ...buried } });
+  };
 
   /**
-   * 记录某部剧的观看进度（同一部剧只保留最近一条）。
+   * 记录本机的观看进度（同一部剧只保留最近一条）。
    * @param {{ showId: string, episode: number, position: number, duration: number }} progress
    */
   const saveProgress = ({ showId, episode, position, duration }) => {
     const history = read('history', {});
-    write('history', { ...history, [showId]: { showId, episode, position, duration, updatedAt: Date.now() } });
+    const record = { showId, episode, position, duration, updatedAt: Date.now(), device: LOCAL_DEVICE };
+    write('history', { ...history, [showId]: record });
   };
 
   /** @returns {Progress[]} 按最近观看排序 */
@@ -65,6 +78,12 @@ const Store = (() => {
   /** @param {string} showId 删除该剧的观看记录 */
   const removeHistory = (showId) => {
     write('history', Object.fromEntries(Object.entries(read('history', {})).filter(([id]) => id !== showId)));
+    buryAll('history', [showId]);
+  };
+
+  const clearHistory = () => {
+    buryAll('history', Object.keys(read('history', {})));
+    write('history', {});
   };
 
   /**
@@ -78,6 +97,7 @@ const Store = (() => {
     write('favorites', isFavorite
       ? favorites.filter((entry) => entry.showId !== showId)
       : [{ showId, addedAt: Date.now() }, ...favorites]);
+    if (isFavorite) buryAll('favorites', [showId]);
     return !isFavorite;
   };
 
@@ -102,13 +122,30 @@ const Store = (() => {
    */
   const setSourceEnabled = (sourceId, isEnabled) => write('sources', { ...read('sources', {}), [sourceId]: isEnabled });
 
+  /** @returns {Library} 参与多端同步的资料库：进度、收藏与删除墓碑 */
+  const exportLibrary = () => ({
+    history: read('history', {}),
+    favorites: read('favorites', []),
+    tombstones: read('tombstones', EMPTY_TOMBSTONES)
+  });
+
+  /** @param {Library} library 用合并后的资料库整体替换本机数据 */
+  const importLibrary = ({ history, favorites, tombstones }) => {
+    write('history', history);
+    write('favorites', favorites);
+    write('tombstones', tombstones);
+  };
+
   return {
+    LOCAL_DEVICE,
     clearAll,
     saveProgress,
     listHistory,
     removeHistory,
+    clearHistory,
+    exportLibrary,
+    importLibrary,
     getProgress: (showId) => read('history', {})[showId] ?? null,
-    clearHistory: () => write('history', {}),
     toggleFavorite,
     isFavorite: (showId) => read('favorites', []).some((entry) => entry.showId === showId),
     listFavorites: () => read('favorites', []),
@@ -122,6 +159,11 @@ const Store = (() => {
     getSpeed: () => read('speed', 1),
     setSpeed: (speed) => write('speed', speed),
     isAutoNext: () => read('autoNext', true),
-    setAutoNext: (isOn) => write('autoNext', isOn)
+    setAutoNext: (isOn) => write('autoNext', isOn),
+    getSyncState: () => read('sync', {}),
+    setSyncState: (state) => write('sync', state),
+    /* 模拟的 WebDAV 云端文件（sync.idjbackup），与本机数据分开存放 */
+    getCloudFile: () => read('cloud', null),
+    setCloudFile: (snapshot) => write('cloud', snapshot)
   };
 })();

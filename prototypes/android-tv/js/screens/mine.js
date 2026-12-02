@@ -1,4 +1,5 @@
-/* 「我的」一级 Tab：账号卡、继续观看、我的收藏、功能分组。对应原版 ui/profile/ProfileScreen.kt（PR:125-357）。
+/* 「我的」一级 Tab：账号卡、继续观看、我的收藏、功能分组。对应原版 ui/profile/ProfileScreen.kt（PR:125-357），
+ * 其中「数据备份与迁移」分组对应 PR:195-218。
  * 同时提供资料库二级页（library.js）共用的页面骨架与数据读取：LibraryKit。 */
 const LibraryKit = (() => {
   const TOP_SNAP_MARGIN_REM = 5;
@@ -82,7 +83,7 @@ const LibraryKit = (() => {
   const CONTINUE_LIMIT = 10;
   const FAVORITES_LIMIT = 6;
   const APP_VERSION = '1.0.8';
-  const FOOTNOTE = '所有数据由本机直连上游，观看记录和收藏只保存在本机。';
+  const FOOTNOTE = '所有数据由本机直连上游；观看记录和收藏保存在本机，可通过 WebDAV 与手机多端同步。';
 
   const accountStat = (label, value) => h('span.account-stat', {}, [
     h('span.account-stat-value', { text: value }),
@@ -131,8 +132,15 @@ const LibraryKit = (() => {
     h('div.list-group', { data: { zone: `mine:group:${id}` } }, rows)
   ]);
 
+  /** 原版 backupGroupBlock：WebDAV 多端同步、导出完整备份、从备份文件恢复（电视上没有文件管理器）。 */
+  const backupGroup = () => settingsGroup({ id: 'backup', title: '数据备份与迁移', rows: [
+    listRow({ key: 'mine:row:webdav', iconName: 'cloudUpload', title: 'WebDAV 多端同步', subtitle: 'iOS / Android 双向合并进度、收藏与已装插件', trailing: rowTrailing(Sync.statusBadge()), onActivate: () => Router.push('sync') }),
+    listRow({ key: 'mine:row:export', iconName: 'file', title: '导出完整备份（.idjbackup）', subtitle: '打包观看进度、收藏与删除记录', onActivate: () => Toast.show(Sync.exportBackup()) }),
+    listRow({ key: 'mine:row:restore', iconName: 'restore', title: '从备份文件恢复', subtitle: '智能合并导入，不覆盖本机更新的观看进度', onActivate: () => Toast.show('电视上请用 WebDAV 多端同步迁移数据') })
+  ] });
+
   const libraryGroup = (historyCount, favoriteCount) => settingsGroup({ id: 'library', title: '资料库', rows: [
-    listRow({ key: 'mine:row:history', iconName: 'history', title: '观看历史', subtitle: '续看进度只保存在本机', trailing: rowTrailing(historyCount > 0 ? String(historyCount) : ''), onActivate: () => Router.push('history') }),
+    listRow({ key: 'mine:row:history', iconName: 'history', title: '观看历史', subtitle: '续看进度可通过 WebDAV 多端同步', trailing: rowTrailing(historyCount > 0 ? String(historyCount) : ''), onActivate: () => Router.push('history') }),
     listRow({ key: 'mine:row:favorites', iconName: 'heart', title: '我的收藏', subtitle: '播放、查看详情或移出收藏', trailing: rowTrailing(String(favoriteCount)), onActivate: () => Router.push('favorites') })
   ] });
 
@@ -162,7 +170,7 @@ const LibraryKit = (() => {
       accountCard(records.length, shows.length),
       continueShelf(records),
       favoritesShelf(shows),
-      h('div.mine-groups', { data: { row: '' } }, [libraryGroup(records.length, shows.length), manageGroup(), demoGroup()]),
+      h('div.mine-groups', { data: { row: '' } }, [backupGroup(), libraryGroup(records.length, shows.length), manageGroup(), demoGroup()]),
       h('p.mine-footnote', { text: `${FOOTNOTE} i短剧 ${APP_VERSION}` })
     ]));
   };

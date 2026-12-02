@@ -44,6 +44,9 @@ const posterCard = (show, { key, onActivate = () => Actions.openDetail(show.id),
  */
 const progressBar = (ratio) => h('span.progress', { attrs: { style: `--progress:${Math.min(1, Math.max(0, ratio))}` } }, [h('span.progress-fill')]);
 
+/** 多端同步来的进度标注来源设备，如「 · 来自 iPhone」；本机进度不标。 */
+const deviceSuffix = ({ device }) => (device && device !== Store.LOCAL_DEVICE ? ` · 来自 ${device}` : '');
+
 /** 观看进度对应的比例，没有记录时为 0。 */
 const progressRatio = (progress) => (progress?.duration > 0 ? progress.position / progress.duration : 0);
 
@@ -58,7 +61,7 @@ const continueCard = (progress, { key, onActivate }) => {
     posterArt(show, { isWide: true }),
     h('span.continue-overlay', {}, [
       h('span.continue-title', { text: show.title }),
-      h('span.continue-meta', { text: `看到第${progress.episode}集 · ${formatTime(progress.position)}` }),
+      h('span.continue-meta', { text: `看到第${progress.episode}集 · ${formatTime(progress.position)}${deviceSuffix(progress)}` }),
       progressBar(progressRatio(progress))
     ]),
     h('span.continue-play', {}, [icon('play')])
