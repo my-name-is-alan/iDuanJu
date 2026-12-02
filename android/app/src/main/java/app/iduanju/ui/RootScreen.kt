@@ -1,8 +1,13 @@
 package app.iduanju.ui
 
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +31,9 @@ import androidx.compose.ui.draw.clip
 import app.iduanju.ui.components.YMTabGlyph
 import app.iduanju.ui.components.YMTabIcon
 import app.iduanju.ui.components.ymDockSurface
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -43,22 +50,21 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import app.iduanju.ui.category.CategoryScreen
 import app.iduanju.ui.components.GlassNavigationRail
 import app.iduanju.ui.components.GlassToastHost
 import app.iduanju.ui.components.GlassStyle
 import app.iduanju.ui.components.GlassStylePref
 import app.iduanju.ui.components.LayoutMetrics
+import app.iduanju.ui.components.LocalAnimatedVisibilityScope
+import app.iduanju.ui.components.LocalGlassBackdrop
 import app.iduanju.ui.components.LocalLayoutMetrics
-import app.iduanju.ui.components.LocalRootBackdrop
+import app.iduanju.ui.components.LocalReduceMotion
+import app.iduanju.ui.components.LocalSharedTransitionScope
 import app.iduanju.ui.components.Motion
-import app.iduanju.ui.components.glassPill
-import app.iduanju.ui.components.dockLabel
-import app.iduanju.ui.components.dockVeil
-import app.iduanju.ui.components.glassSurface
+import app.iduanju.ui.components.glassBackdropSource
+import app.iduanju.ui.components.rememberGlassBackdrop
+import app.iduanju.ui.components.rememberSystemReduceMotion
 import app.iduanju.ui.detail.DetailScreen
 import app.iduanju.ui.home.HomeScreen
 import app.iduanju.ui.player.PlayerScreen
@@ -205,85 +211,161 @@ fun RootScreen(initialRoute: String? = null) {
                 goHome()
             } else nav.navigate(r)
         }
-        androidx.compose.runtime.CompositionLocalProvider(
-            LocalNavigate provides navigate,
-            LocalLayoutMetrics provides metrics,
-            // Dock & rail render with flat ymDockSurface; skip recording the entire NavHost into an offscreen LayerBackdrop.
-            LocalRootBackdrop provides null,
-        ) {
-            Row(Modifier.fillMaxSize().background(if (route == "music") app.iduanju.music.YMColors.base else IdjThemeColors.bg)) {
-                if (showChromeNav && metrics.useRail) {
-                    GlassNavigationRail(
-                        selected = tab,
-                        items = navItems,
-                        onSelect = onSelectTab,
-                        backdrop = null,
-                        onSearch = { nav.navigate("search") },
-                        searchIcon = { on -> YMTabIcon(YMTabGlyph.SEARCH, size = 20.dp, active = on) },
-                    )
-                }
-                NavHost(
-                    nav,
-                    startDestination = "home",
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                        // The library default is a 700 ms cross-fade; back stack and predictive back are untouched.
-                        // Keep underlying page 100% opaque when popping back from dark player / manga reader (eliminates light-mode black flash).
-                        enterTransition = { if (targetState.destination.route in RootRoutes) Motion.tabEnter else Motion.pagePushEnter },
-                        exitTransition = {
-                            val to = targetState.destination.route
-                            when {
-                                to in RootRoutes -> Motion.tabExit
-                                to?.startsWith("player/") == true || to?.startsWith("mangaRead/") == true -> androidx.compose.animation.ExitTransition.None
-                                else -> Motion.pagePushExit
-                            }
-                        },
-                        popEnterTransition = {
-                            val from = initialState.destination.route
-                            when {
-                                from in RootRoutes -> Motion.tabEnter
-                                from?.startsWith("player/") == true || from?.startsWith("mangaRead/") == true -> androidx.compose.animation.EnterTransition.None
-                                else -> Motion.pagePopEnter
-                            }
-                        },
-                        popExitTransition = { if (initialState.destination.route in RootRoutes) Motion.tabExit else Motion.pagePopExit },
+        val reduceMotion = rememberSystemReduceMotion()
+        val fullMusicVisible = musicPlayer.showFullPlayer && musicPlayer.currentTrack != null
+        var musicDragDismissFraction by remember { mutableFloatStateOf(0f) }
+        val musicOverlayOpenProgress by animateFloatAsState(
+            targetValue = if (fullMusicVisible) 1f else 0f,
+            animationSpec = if (reduceMotion) tween(Motion.REDUCED_FADE) else tween(Motion.EXPAND_FULL, easing = Motion.ContinuityEase),
+            label = "musicOverlayBackdrop",
+        )
+        val effectiveMusicBackdrop = (musicOverlayOpenProgress * (1f - musicDragDismissFraction)).coerceIn(0f, 1f)
+
+        val rootBg = if (route == "music") app.iduanju.music.YMColors.base else IdjThemeColors.bg
+        val rootBackdrop = rememberGlassBackdrop(rootBg)
+
+        @OptIn(ExperimentalSharedTransitionApi::class)
+        SharedTransitionLayout(Modifier.fillMaxSize()) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalNavigate provides navigate,
+                LocalLayoutMetrics provides metrics,
+                LocalReduceMotion provides reduceMotion,
+                LocalSharedTransitionScope provides this,
+                LocalGlassBackdrop provides rootBackdrop,
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier
+                            .fillMaxSize()
+                            .background(rootBg)
+                            .graphicsLayer {
+                                if (!reduceMotion && effectiveMusicBackdrop > 0.001f) {
+                                    val s = 1f - 0.06f * effectiveMusicBackdrop // scales smoothly to 0.94f
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                            },
                     ) {
-                        composable("home") {
-                            HomeScreen(
-                                onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                        if (showChromeNav && metrics.useRail) {
+                            GlassNavigationRail(
+                                selected = tab,
+                                items = navItems,
+                                onSelect = onSelectTab,
+                                backdrop = rootBackdrop,
                                 onSearch = { nav.navigate("search") },
-                                onPlay = { nav.navigate(Routes.player(it, 0)) },
-                                onOpenManga = { nav.navigate("manga/" + android.net.Uri.encode(it)) },
-                                onImmersiveChanged = { novelImmersive = it },
+                                searchIcon = { on -> YMTabIcon(YMTabGlyph.SEARCH, size = 20.dp, active = on) },
                             )
                         }
-                        composable("tvbox") {
-                            app.iduanju.tvbox.TVBoxHubScreen(
-                                onOpenConfig = { nav.navigate("tvbox/config") },
-                                onOpenDetail = { sid -> nav.navigate(Routes.detail(sid)) },
-                                onPlay = { sid, ep -> nav.navigate(Routes.player(sid, ep)) },
-                            )
-                        }
-                        composable("tvbox/config") { app.iduanju.tvbox.TVBoxConfigScreen(onBack = { nav.popBackStack() }) }
-                        composable("search") {
-                            SearchScreen(
-                                onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                onBack = { nav.popBackStack() },
-                            )
-                        }
-                        composable("category") {
-                            CategoryScreen(
-                                onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                onSearch = { nav.navigate("search") },
-                            )
-                        }
-                        composable("library/{kind}") { e ->
-                            app.iduanju.ui.library.LibraryListScreen(
-                                kind = e.arguments!!.getString("kind")!!,
-                                onBack = { nav.popBackStack() },
-                                onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                onPlay = { sid, ep -> nav.navigate(Routes.player(sid, ep)) },
-                            )
-                        }
+                        NavHost(
+                            nav,
+                            startDestination = "home",
+                            modifier = Modifier.weight(1f).fillMaxHeight().glassBackdropSource(rootBackdrop, rootBg),
+                            // Directional tab transitions + continuity push/pop (respects LocalReduceMotion).
+                            // Keep underlying page 100% opaque when popping back from dark player / manga reader.
+                            enterTransition = {
+                                val from = initialState.destination.route
+                                val to = targetState.destination.route
+                                if (to in RootRoutes) {
+                                    val dir = if (from in RootRoutes) {
+                                        val fi = tabRoutes.indexOf(from)
+                                        val ti = tabRoutes.indexOf(to)
+                                        if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
+                                    } else 0
+                                    Motion.tabEnter(dir, reduceMotion)
+                                } else Motion.pagePushEnter(reduceMotion)
+                            },
+                            exitTransition = {
+                                val from = initialState.destination.route
+                                val to = targetState.destination.route
+                                when {
+                                    to in RootRoutes -> {
+                                        val dir = if (from in RootRoutes) {
+                                            val fi = tabRoutes.indexOf(from)
+                                            val ti = tabRoutes.indexOf(to)
+                                            if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
+                                        } else 0
+                                        Motion.tabExit(dir, reduceMotion)
+                                    }
+                                    to?.startsWith("player/") == true || to?.startsWith("mangaRead/") == true -> androidx.compose.animation.ExitTransition.None
+                                    else -> Motion.pagePushExit(reduceMotion)
+                                }
+                            },
+                            popEnterTransition = {
+                                val from = initialState.destination.route
+                                val to = targetState.destination.route
+                                when {
+                                    from in RootRoutes -> {
+                                        val dir = if (to in RootRoutes) {
+                                            val fi = tabRoutes.indexOf(from)
+                                            val ti = tabRoutes.indexOf(to)
+                                            if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
+                                        } else 0
+                                        Motion.tabEnter(dir, reduceMotion)
+                                    }
+                                    from?.startsWith("player/") == true || from?.startsWith("mangaRead/") == true -> androidx.compose.animation.EnterTransition.None
+                                    else -> Motion.pagePopEnter(reduceMotion)
+                                }
+                            },
+                            popExitTransition = {
+                                val from = initialState.destination.route
+                                val to = targetState.destination.route
+                                if (from in RootRoutes) {
+                                    val dir = if (to in RootRoutes) {
+                                        val fi = tabRoutes.indexOf(from)
+                                        val ti = tabRoutes.indexOf(to)
+                                        if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
+                                    } else 0
+                                    Motion.tabExit(dir, reduceMotion)
+                                } else Motion.pagePopExit(reduceMotion)
+                            },
+                        ) {
+                            composable("home") {
+                                CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                    HomeScreen(
+                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                        onSearch = { nav.navigate("search") },
+                                        onPlay = { nav.navigate(Routes.player(it, 0)) },
+                                        onOpenManga = { nav.navigate("manga/" + android.net.Uri.encode(it)) },
+                                        onImmersiveChanged = { novelImmersive = it },
+                                    )
+                                }
+                            }
+                            composable("tvbox") {
+                                CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                    app.iduanju.tvbox.TVBoxHubScreen(
+                                        onOpenConfig = { nav.navigate("tvbox/config") },
+                                        onOpenDetail = { sid -> nav.navigate(Routes.detail(sid)) },
+                                        onPlay = { sid, ep -> nav.navigate(Routes.player(sid, ep)) },
+                                    )
+                                }
+                            }
+                            composable("tvbox/config") { app.iduanju.tvbox.TVBoxConfigScreen(onBack = { nav.popBackStack() }) }
+                            composable("search") {
+                                CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                    SearchScreen(
+                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                        onBack = { nav.popBackStack() },
+                                    )
+                                }
+                            }
+                            composable("category") {
+                                CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                    CategoryScreen(
+                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                        onSearch = { nav.navigate("search") },
+                                    )
+                                }
+                            }
+                            composable("library/{kind}") { e ->
+                                CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                    app.iduanju.ui.library.LibraryListScreen(
+                                        kind = e.arguments!!.getString("kind")!!,
+                                        onBack = { nav.popBackStack() },
+                                        onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                        onPlay = { sid, ep -> nav.navigate(Routes.player(sid, ep)) },
+                                    )
+                                }
+                            }
                         composable("profile") { ProfileScreen(onOpenDetail = { nav.navigate(Routes.detail(it)) }) }
                         composable("webdav") { app.iduanju.ui.profile.WebDAVSyncScreen(onBack = { nav.popBackStack() }) }
                         composable("hongguo-login") { app.iduanju.ui.profile.HongguoLoginScreen(onBack = { nav.popBackStack() }) }
@@ -365,14 +447,27 @@ fun RootScreen(initialRoute: String? = null) {
                             "actorSearch/{name}?source={source}",
                             arguments = listOf(navArgument("source") { defaultValue = "" }),
                         ) { e ->
-                            SearchScreen(
-                                onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                initialQuery = e.arguments!!.getString("name")!!,
-                                initialSource = e.arguments?.getString("source").orEmpty(),
-                                onBack = { nav.popBackStack() },
-                            )
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                SearchScreen(
+                                    onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                    initialQuery = e.arguments!!.getString("name")!!,
+                                    initialSource = e.arguments?.getString("source").orEmpty(),
+                                    onBack = { nav.popBackStack() },
+                                )
+                            }
                         }
-                        composable("board/{genre}/{sub}") { e -> app.iduanju.ui.category.BoardScreen(app.iduanju.ui.home.BoardSpec.Hongguo(app.iduanju.core.hongguo.HGRankGenre.valueOf(e.arguments!!.getString("genre")!!), app.iduanju.core.hongguo.HGRankSub.valueOf(e.arguments!!.getString("sub")!!)), onBack = { nav.popBackStack() }, onOpenDetail = { nav.navigate(Routes.detail(it)) }) }
+                        composable("board/{genre}/{sub}") { e ->
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                app.iduanju.ui.category.BoardScreen(
+                                    app.iduanju.ui.home.BoardSpec.Hongguo(
+                                        app.iduanju.core.hongguo.HGRankGenre.valueOf(e.arguments!!.getString("genre")!!),
+                                        app.iduanju.core.hongguo.HGRankSub.valueOf(e.arguments!!.getString("sub")!!),
+                                    ),
+                                    onBack = { nav.popBackStack() },
+                                    onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                )
+                            }
+                        }
                         composable("plugin-board/{pid}/{cid}/{title}/{isRank}") { e ->
                             val a = requireNotNull(e.arguments)
                             val spec = app.iduanju.ui.home.BoardSpec.Plugin(
@@ -381,16 +476,20 @@ fun RootScreen(initialRoute: String? = null) {
                                 title = android.net.Uri.decode(a.getString("title").orEmpty()),
                                 isRank = a.getString("isRank") == "true",
                             )
-                            app.iduanju.ui.category.BoardScreen(spec, onBack = { nav.popBackStack() }, onOpenDetail = { nav.navigate(Routes.detail(it)) })
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                app.iduanju.ui.category.BoardScreen(spec, onBack = { nav.popBackStack() }, onOpenDetail = { nav.navigate(Routes.detail(it)) })
+                            }
                         }
                         composable("detail/{sid}", arguments = listOf(navArgument("sid") { type = NavType.StringType })) { e ->
                             val sid = e.arguments!!.getString("sid")!!
-                            DetailScreen(
-                                seriesId = sid,
-                                onBack = { nav.popBackStack() },
-                                onPlay = { s, ep -> nav.navigate(Routes.player(s, ep)) },
-                                onOpenSeries = { nav.navigate(Routes.detail(it)) },
-                            )
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                DetailScreen(
+                                    seriesId = sid,
+                                    onBack = { nav.popBackStack() },
+                                    onPlay = { s, ep -> nav.navigate(Routes.player(s, ep)) },
+                                    onOpenSeries = { nav.navigate(Routes.detail(it)) },
+                                )
+                            }
                         }
                         composable("manga/{id}") { e -> app.iduanju.manga.MangaDetailScreen(e.arguments!!.getString("id")!!, onBack = { nav.popBackStack() },
                                 onRead = { id, i, p -> nav.navigate("mangaRead/" + android.net.Uri.encode(id) + "/$i/$p") }) }
@@ -402,10 +501,10 @@ fun RootScreen(initialRoute: String? = null) {
                                 navArgument("sid") { type = NavType.StringType },
                                 navArgument("ep") { type = NavType.IntType },
                             ),
-                            enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) },
-                            exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) },
+                            enterTransition = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 180)) },
+                            exitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 160)) },
                             popEnterTransition = { androidx.compose.animation.EnterTransition.None },
-                            popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) },
+                            popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(if (reduceMotion) Motion.REDUCED_FADE else 160)) },
                         ) { e ->
                             PlayerScreen(
                                 seriesId = e.arguments!!.getString("sid")!!,
@@ -415,89 +514,99 @@ fun RootScreen(initialRoute: String? = null) {
                             )
                         }
                     }
+                    }
+
+                    // Mode c backdrop dim (30% dim synchronized with full music player open & drag-dismiss)
+                    if (effectiveMusicBackdrop > 0.001f) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.30f * effectiveMusicBackdrop)),
+                        )
+                    }
+
+                    val showGlobalMiniBar = musicPlayer.shouldShowGlobalMiniBar && !(route == "home" && novelImmersive) && !fullMusicVisible
+                    val miniPlayerEnter = fadeIn(tween(if (reduceMotion) Motion.REDUCED_FADE else Motion.SHORT, easing = Motion.ContinuityEase))
+                    val miniPlayerExit = Motion.outgoingFade(Motion.EXPAND_FULL, reduceMotion)
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(bottom = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = !metrics.useRail && showGlobalMiniBar,
+                            enter = miniPlayerEnter,
+                            exit = miniPlayerExit,
+                        ) {
+                            CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                app.iduanju.music.MusicMiniPlayerBar(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                )
+                            }
+                        }
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showChromeNav && !metrics.useRail,
+                            enter = Motion.riseEnter(reduceMotion),
+                            exit = Motion.riseExit(reduceMotion),
+                        ) {
+                            SwipeableGlassTabBar(
+                                selected = tab,
+                                items = navItems,
+                                onSelect = onSelectTab,
+                            )
+                        }
+                    }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = metrics.useRail && showGlobalMiniBar,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .navigationBarsPadding()
+                            .padding(end = 20.dp, bottom = 16.dp),
+                        enter = miniPlayerEnter,
+                        exit = miniPlayerExit,
+                    ) {
+                        CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                            app.iduanju.music.MusicMiniPlayerBar(
+                                modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                            )
+                        }
+                    }
+                    GlassToastHost(
+                        Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                            .padding(start = 20.dp, end = 20.dp, bottom = if (showChromeNav && !metrics.useRail) 82.dp else 28.dp),
+                        backdrop = null,
+                    )
+                    app.iduanju.music.MusicNowPlayingOverlay(
+                        onDismissDragProgress = { musicDragDismissFraction = it },
+                    )
+                    app.iduanju.update.UpdateDialog(updater)
+                    app.iduanju.ui.components.SiteVerifyHostOverlay()
                 }
             }
-        val showGlobalMiniBar = musicPlayer.shouldShowGlobalMiniBar && !(route == "home" && novelImmersive)
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(bottom = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = !metrics.useRail && showGlobalMiniBar,
-                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
-                    androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220)) { it + 32 },
-                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
-                    androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(180)) { it + 32 },
-            ) {
-                app.iduanju.music.MusicMiniPlayerBar(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                )
-            }
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showChromeNav && !metrics.useRail,
-                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
-                    androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220)) { it + 48 },
-                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
-                    androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(180)) { it + 48 },
-            ) {
-                SwipeableGlassTabBar(
-                    selected = tab,
-                    items = navItems,
-                    onSelect = onSelectTab,
-                    backdrop = null,
-                )
-            }
         }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = metrics.useRail && showGlobalMiniBar,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 20.dp, bottom = 16.dp),
-            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)),
-            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)),
-        ) {
-            app.iduanju.music.MusicMiniPlayerBar(
-                modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
-            )
-        }
-        GlassToastHost(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = if (showChromeNav && !metrics.useRail) 82.dp else 28.dp),
-            backdrop = null,
-        )
-        androidx.compose.runtime.CompositionLocalProvider(
-            LocalNavigate provides navigate,
-            LocalLayoutMetrics provides metrics,
-        ) {
-            app.iduanju.music.MusicNowPlayingOverlay()
-        }
-        app.iduanju.update.UpdateDialog(updater)
-        app.iduanju.ui.components.SiteVerifyHostOverlay()
     }
 }
 
 private val DockPillShape = RoundedCornerShape(percent = 50)
 
 /**
- * Symmetrical floating bottom Liquid Glass dock (`首页 · TVBox · 找剧 · 我的`)
- * with horizontal finger-slide tab scrubbing, sliding glass indicator pill, and haptic ticks.
+ * Mode g — Symmetrical floating bottom Liquid Glass dock (`首页 · TVBox · 找剧 · 我的`)
+ * with leading-edge-first / trailing-edge-follow capsule stretch (~15% mid-flight height squeeze),
+ * horizontal finger-slide tab scrubbing, and haptic ticks. Transform-only via [graphicsLayer].
  */
 @Composable
 private fun SwipeableGlassTabBar(
     selected: Int,
     items: List<Pair<String, @Composable (Boolean) -> Unit>>,
     onSelect: (Int) -> Unit,
-    backdrop: Backdrop? = null,
     modifier: Modifier = Modifier,
 ) {
     val c = IdjThemeColors
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
     val haptic = LocalHapticFeedback.current
+    val reduceMotion = LocalReduceMotion.current
 
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(selected.toFloat()) }
@@ -505,24 +614,50 @@ private fun SwipeableGlassTabBar(
     val latestSelected by rememberUpdatedState(selected)
     val latestOnSelect by rememberUpdatedState(onSelect)
 
-    LaunchedEffect(selected) {
+    val leftEdge = remember { Animatable(selected.toFloat()) }
+    val rightEdge = remember { Animatable((selected + 1).toFloat()) }
+
+    LaunchedEffect(selected, isDragging, reduceMotion) {
         if (!isDragging) {
-            dragFraction = selected.toFloat()
             hoveredIdx = selected
+            val targetLeft = selected.toFloat()
+            val targetRight = (selected + 1).toFloat()
+            if (reduceMotion) {
+                leftEdge.snapTo(targetLeft)
+                rightEdge.snapTo(targetRight)
+            } else {
+                val movingRight = targetLeft >= leftEdge.value
+                val leadMs = (Motion.CAPSULE * 0.60f).toInt()
+                val trailMs = Motion.CAPSULE
+                if (movingRight) {
+                    launch { rightEdge.animateTo(targetRight, tween(leadMs, easing = Motion.ContinuityEase)) }
+                    launch { leftEdge.animateTo(targetLeft, tween(trailMs, easing = Motion.ContinuityEase)) }
+                } else {
+                    launch { leftEdge.animateTo(targetLeft, tween(leadMs, easing = Motion.ContinuityEase)) }
+                    launch { rightEdge.animateTo(targetRight, tween(trailMs, easing = Motion.ContinuityEase)) }
+                }
+            }
         }
     }
 
     val activeTab = if (isDragging) hoveredIdx else selected
-    val indicatorFraction by animateFloatAsState(
-        targetValue = if (isDragging) dragFraction else selected.toFloat(),
-        animationSpec = if (isDragging) snap() else spring(dampingRatio = 0.78f, stiffness = 420f),
-        label = "dockIndicator",
+    val dragLift by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 480f),
+        label = "dockIndicatorLift",
     )
-    val indicatorScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.04f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
-        label = "dockIndicatorScale",
+    val dragPositionWeight by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = if (isDragging || reduceMotion) snap() else tween(Motion.CAPSULE, easing = Motion.ContinuityEase),
+        label = "dockIndicatorSettle",
     )
+    val markColor = if (c.dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.085f)
+    val markRim = remember(c.dark) {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.27f else 0.58f), Color.Transparent))
+    }
+    val liftGloss = remember(c.dark) {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.22f else 0.42f), Color.Transparent))
+    }
 
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(
@@ -546,18 +681,35 @@ private fun SwipeableGlassTabBar(
 
                 Box(
                     Modifier
-                        .offset {
-                            IntOffset((indicatorFraction.coerceIn(0f, maxIdx) * slotWidthPx).roundToInt(), 0)
-                        }
                         .width(slotWidth)
                         .height(48.dp)
                         .graphicsLayer {
-                            scaleX = indicatorScale
-                            scaleY = indicatorScale
+                            transformOrigin = TransformOrigin.Center
+                            if (reduceMotion) {
+                                translationX = activeTab.coerceIn(0, count - 1) * slotWidthPx
+                                scaleX = 1f
+                                scaleY = 1f
+                            } else {
+                                val l = leftEdge.value.coerceIn(0f, maxIdx)
+                                val r = rightEdge.value.coerceIn(l + 0.5f, count.toFloat())
+                                val span = (r - l).coerceAtLeast(1f)
+                                val extraStretch = (span - 1f).coerceIn(0f, 1.5f)
+                                // ~15% mid-flight height squeeze at peak stretch
+                                val squeezeY = 1f - 0.15f * (extraStretch / 0.85f).coerceIn(0f, 1f)
+                                val dragWeight = if (isDragging) 1f else dragPositionWeight
+                                val restingPosition = l + (span - 1f) * 0.5f
+                                translationX = (restingPosition + (dragFraction - restingPosition) * dragWeight) * slotWidthPx
+                                val liftScale = 1f + 0.04f * dragLift
+                                scaleX = span + (liftScale - span) * dragWeight
+                                scaleY = squeezeY + (liftScale - squeezeY) * dragWeight
+                            }
                         }
                         .clip(DockPillShape)
-                        .background(if (c.dark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.08f)),
-                )
+                        .background(markColor)
+                        .border(0.5.dp, markRim, DockPillShape),
+                ) {
+                    Box(Modifier.matchParentSize().graphicsLayer { alpha = dragLift.coerceIn(0f, 1f) }.background(liftGloss))
+                }
 
                 Row(
                     Modifier
@@ -592,7 +744,6 @@ private fun SwipeableGlassTabBar(
                                 onDragCancel = {
                                     isDragging = false
                                     hoveredIdx = latestSelected
-                                    dragFraction = latestSelected.toFloat()
                                 },
                             )
                         },
