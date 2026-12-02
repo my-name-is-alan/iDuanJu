@@ -746,11 +746,11 @@ private fun SwipeableGlassTabBar(
                 val liftScaleY = (1f + 0.28f * liftProgress) / sqrt(velocityStretch.coerceAtLeast(1f))
                 Box(
                     Modifier
+                        .offset { IntOffset(lensX.roundToInt(), 0) }
                         .width(slotWidth)
                         .height(48.dp)
                         .graphicsLayer {
                             transformOrigin = TransformOrigin.Center
-                            translationX = lensX
                             scaleX = liftScaleX
                             scaleY = liftScaleY
                             alpha = liftProgress.coerceIn(0f, 1f)
