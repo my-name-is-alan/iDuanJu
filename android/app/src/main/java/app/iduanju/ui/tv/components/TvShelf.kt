@@ -43,21 +43,20 @@ fun TvClipRow(
 }
 
 /**
- * 横向货架：区块标题 + 一行卡片，行尾是「全部」卡片（电视端把原版标题右侧的「全部」移到行尾）。
+ * 横向货架：一行卡片，行尾是「全部」卡片（电视端把原版标题右侧的「全部」移到行尾）。
+ * 区块标题由调用方用 HomeShelfTitle 绘制；[title] 只作货架的滚动记忆标识。
  * @param cards 卡片内容，每张自带焦点 key
  * @param action 行尾「全部」：label、key、回调
  */
 @Composable
 fun TvShelf(
-    title: String,
-    scroll: androidx.compose.foundation.ScrollState,
+    title: String?,
     modifier: Modifier = Modifier,
     action: Triple<String, String, () -> Unit>? = null,
     trailing: (@Composable () -> Unit)? = null,
     cards: @Composable () -> Unit,
 ) {
     Column(modifier.padding(top = TvDimens.spaceLg)) {
-        TvSectionTitle(title, Modifier.padding(horizontal = TvDimens.spaceXl), trailing)
         TvClipRow(scroll, Modifier, PaddingValues(horizontal = TvDimens.spaceXl, vertical = TvDimens.spaceMd)) {
             cards()
             action?.let { (label, key, onClick) -> TvShelfMoreTile(key = key, label = label, onClick = onClick) }
