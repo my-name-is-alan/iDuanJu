@@ -566,7 +566,9 @@ class PlayerSession internal constructor(
         val local = java.io.File(ctx.cacheDir, "ui-color-bars.mp4")
         if (!local.exists()) withContext(Dispatchers.IO) { ctx.assets.open("player_landscape.mp4").use { input -> local.outputStream().use { input.copyTo(it) } } }
         playable = Playable(local.absolutePath, null, "", false)
-        player.setMediaSource(PlayerSources.create(ctx, playable!!))
+        // 电视端夹具从记录的位置续播（startedAt 由 load 按续播规则算出）
+        val source = PlayerSources.create(ctx, playable!!)
+        if (startedAt > 0L) player.setMediaSource(source, startedAt) else player.setMediaSource(source)
         seekExtractor.setSource(local.absolutePath)
         mediaReady = true
         beforePrepare()

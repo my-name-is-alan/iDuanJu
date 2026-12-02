@@ -46,6 +46,9 @@ class WebDAVSync(private val ctx: Context) {
         private set
     var busy by mutableStateOf<String?>(null)
         private set
+    /** 最近一次从云端合并下来的进度，电视端同步页据此「接着看」（§4 第 13 条）。 */
+    var lastPulled by mutableStateOf<List<app.iduanju.data.WatchProgress>>(emptyList())
+        private set
 
     val isConfigured: Boolean
         get() = serverURL.trim().isNotEmpty() && username.trim().isNotEmpty() && password.isNotEmpty()
@@ -128,6 +131,7 @@ class WebDAVSync(private val ctx: Context) {
                 val summary = AppBackup.restore(ctx, remoteData)
                 booksCount = summary.books
                 mergedRemote = true
+                lastPulled = summary.pulled
             }
 
             val localData = AppBackup.createBackupData(ctx, preserving = carryover)
@@ -177,6 +181,7 @@ class WebDAVSync(private val ctx: Context) {
             val data = withContext(Dispatchers.IO) { getFile(target) }
                 ?: throw SyncException("云端尚无同步文件，请先点击「立即双向同步」或「仅上传」")
             val summary = AppBackup.restore(ctx, data)
+            lastPulled = summary.pulled
             val msg = "云端拉取成功 · ${summary.toastText}"
             recordStatus(msg, stampDate = true)
             msg
