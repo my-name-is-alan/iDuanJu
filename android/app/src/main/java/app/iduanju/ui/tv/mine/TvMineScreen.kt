@@ -56,13 +56,7 @@ fun TvMineScreen() {
             AccountCard()
             ContinueShelf(scroll, onAll = { navigate(TvRoutes.HISTORY) }, onPlay = { navigate(app.iduanju.ui.Routes.resume(it)) })
             FavoritesShelf(scroll, onOpen = { navigate(TvRoutes.FAVORITES) })
-            MineGroups(
-                onHistory = { navigate(TvRoutes.HISTORY) }, onFavorites = { navigate(TvRoutes.FAVORITES) },
-                onSources = { navigate(TvRoutes.SOURCES) }, onUpdate = { scope.launch { toast.show(IdjApp.instance.updater.manualCheck() ?: "已是最新版本") } },
-                onWebdav = { navigate(TvRoutes.SYNC) },
-                onExport = { toast.show("电视上请用 WebDAV 多端同步迁移数据") },
-                onRestore = { toast.show("电视上请用 WebDAV 多端同步迁移数据") },
-            )
+            MineGroups(mineActions(navigate, scope, toast))
             Text(FOOTNOTE + " i短剧 " + BuildConfig.VERSION_NAME, color = IdjThemeColors.secondary, fontSize = TvDimens.textSmall, modifier = Modifier.padding(top = TvDimens.spaceXl))
         }
     }
@@ -130,28 +124,55 @@ private fun FavoritesShelf(scroll: androidx.compose.foundation.ScrollState, onOp
     }
 }
 
+/** 「我的」页各入口的动作，避免分组组件参数过多。 */
+private class MineActions(val onHistory: () -> Unit, val onFavorites: () -> Unit, val onSources: () -> Unit, val onUpdate: () -> Unit, val onWebdav: () -> Unit, val onExport: () -> Unit, val onRestore: () -> Unit)
+
+@Composable
+private fun mineActions(navigate: (String) -> Unit, scope: kotlinx.coroutines.CoroutineScope, toast: app.iduanju.ui.tv.focus.TvToast): MineActions {
+    val migrationHint = { toast.show("电视上请用 WebDAV 多端同步迁移数据") }
+    val onUpdate: () -> Unit = { scope.launch { toast.show(IdjApp.instance.updater.manualCheck() ?: "已是最新版本") } }
+    return MineActions(
+        onHistory = { navigate(TvRoutes.HISTORY) }, onFavorites = { navigate(TvRoutes.FAVORITES) },
+        onSources = { navigate(TvRoutes.SOURCES) }, onUpdate = onUpdate, onWebdav = { navigate(TvRoutes.SYNC) },
+        onExport = migrationHint, onRestore = migrationHint,
+    )
+}
+
 /** 原版分组卡：资料库 / 片源与更新 / 数据备份与迁移，两列排布。 */
 @Composable
-private fun MineGroups(onHistory: () -> Unit, onFavorites: () -> Unit, onSources: () -> Unit, onUpdate: () -> Unit, onWebdav: () -> Unit, onExport: () -> Unit, onRestore: () -> Unit) {
+private fun MineGroups(actions: MineActions) {
     val lib = IdjApp.instance.library
     Row(Modifier.fillMaxWidth().padding(top = TvDimens.spaceLg), horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceLg)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceLg)) {
-            MineGroup("资料库") {
-                TvListRow("mine:row:history", "观看历史", onHistory, icon = TvIcon.History, subtitle = "续看进度可通过 WebDAV 多端同步", trailing = { CountTrailing(lib.history.size) })
-                TvListRow("mine:row:favorites", "我的收藏", onFavorites, icon = TvIcon.HeartOutline, subtitle = "播放、查看详情或移出收藏", trailing = { CountTrailing(lib.favorites.size) })
-            }
-            MineGroup("片源与更新") {
-                TvListRow("mine:row:sources", "片源管理", onSources, icon = TvIcon.Extension, subtitle = "开关片源、添加插件", trailing = { CountTrailing(IdjApp.instance.plugins.plugins.size, suffix = " 个片源") })
-                TvListRow("mine:row:update", "检查更新", onUpdate, icon = TvIcon.Refresh, subtitle = "当前版本", trailing = { TextTrailing(BuildConfig.VERSION_NAME) })
-            }
+            LibraryGroup(lib, actions)
+            SourcesUpdateGroup(actions)
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceLg)) {
-            MineGroup("数据备份与迁移") {
-                TvListRow("mine:row:webdav", "WebDAV 多端同步", onWebdav, icon = TvIcon.CloudUpload, subtitle = "iOS / Android 双向合并进度、收藏与已装插件", trailing = { TextTrailing(IdjApp.instance.webdav.statusBadge ?: "未配置") })
-                TvListRow("mine:row:export", "导出完整备份（.idjbackup）", onExport, icon = TvIcon.File, subtitle = "打包观看进度、收藏与删除记录")
-                TvListRow("mine:row:restore", "从备份文件恢复", onRestore, icon = TvIcon.Restore, subtitle = "智能合并导入，不覆盖本机更新的观看进度")
-            }
-        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceLg)) { BackupGroup(actions) }
+    }
+}
+
+@Composable
+private fun LibraryGroup(lib: app.iduanju.data.LibraryStore, actions: MineActions) {
+    MineGroup("资料库") {
+        TvListRow("mine:row:history", "观看历史", actions.onHistory, icon = TvIcon.History, subtitle = "续看进度可通过 WebDAV 多端同步", trailing = { CountTrailing(lib.history.size) })
+        TvListRow("mine:row:favorites", "我的收藏", actions.onFavorites, icon = TvIcon.HeartOutline, subtitle = "播放、查看详情或移出收藏", trailing = { CountTrailing(lib.favorites.size) })
+    }
+}
+
+@Composable
+private fun SourcesUpdateGroup(actions: MineActions) {
+    MineGroup("片源与更新") {
+        TvListRow("mine:row:sources", "片源管理", actions.onSources, icon = TvIcon.Extension, subtitle = "开关片源、添加插件", trailing = { CountTrailing(IdjApp.instance.plugins.plugins.size, suffix = " 个片源") })
+        TvListRow("mine:row:update", "检查更新", actions.onUpdate, icon = TvIcon.Refresh, subtitle = "当前版本", trailing = { TextTrailing(BuildConfig.VERSION_NAME) })
+    }
+}
+
+@Composable
+private fun BackupGroup(actions: MineActions) {
+    MineGroup("数据备份与迁移") {
+        TvListRow("mine:row:webdav", "WebDAV 多端同步", actions.onWebdav, icon = TvIcon.CloudUpload, subtitle = "iOS / Android 双向合并进度、收藏与已装插件", trailing = { TextTrailing(IdjApp.instance.webdav.statusBadge ?: "未配置") })
+        TvListRow("mine:row:export", "导出完整备份（.idjbackup）", actions.onExport, icon = TvIcon.File, subtitle = "打包观看进度、收藏与删除记录")
+        TvListRow("mine:row:restore", "从备份文件恢复", actions.onRestore, icon = TvIcon.Restore, subtitle = "智能合并导入，不覆盖本机更新的观看进度")
     }
 }
 

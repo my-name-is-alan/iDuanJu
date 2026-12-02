@@ -11,9 +11,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.focus.FocusRequester
 import app.iduanju.ui.tv.TvKey
 
-/** 焦点样式：Solid = 按钮 / Chip / 列表行变白底深字；Scale = 卡片放大并加 accent 焦点环。 */
-enum class TvFocusStyle { Solid, Scale }
-
 /** 一个页面的作用域：页面与弹层各一个，同一时刻只有激活作用域内的节点参与焦点搜索。 */
 @Stable
 class TvFocusScope {

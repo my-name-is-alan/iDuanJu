@@ -66,28 +66,42 @@ data class SyncField(val name: String, val icon: TvIcon, val label: String, val 
 @Composable
 fun TvSyncScreen() {
     val sync = IdjApp.instance.webdav
-    val toast = LocalTvToast.current
-    val host = LocalTvOverlayHost.current
-    val scope = rememberCoroutineScope()
-    var result by remember { mutableStateOf<String?>(null) }
-    var isError by remember { mutableStateOf(false) }
     TvPage(routeKey = TvRoutes.SYNC, initialFocus = { if (sync.isConfigured) "sync:now" else "sync:preset:jianguoyun" }) {
         TvPageShell {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceXxl)) {
-                CompositionLocalProvider(LocalTvCatchAll provides SYNC_ASIDE) {
-                    Column(Modifier.width(ASIDE_WIDTH_DP.dp), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceLg)) {
-                        Text("WebDAV 多端同步", color = IdjThemeColors.text, fontSize = TvDimens.textDisplay, fontWeight = FontWeight.ExtraBold)
-                        StatusCard(sync)
-                        ActionButtons(sync) { kind -> runOperation(sync, scope, kind) { message, failed -> result = message; isError = failed; toast.show(message) } }
-                        result?.let { Text(it, color = if (isError) IdjThemeColors.danger else IdjThemeColors.ok, fontSize = TvDimens.textSmall, modifier = Modifier.testTag("sync:result")) }
-                        PulledSection(sync.lastPulled)
-                    }
-                }
-                CompositionLocalProvider(LocalTvCatchAll provides SYNC_MAIN) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) { MainGroups(sync, host, toast) }
-                }
+                SyncAside(sync, Modifier.width(ASIDE_WIDTH_DP.dp))
+                SyncMain(sync, Modifier.weight(1f))
             }
         }
+    }
+}
+
+/** 左栏吸顶：标题、状态卡、同步操作、结果提示、「最近一次从云端合并」。 */
+@Composable
+private fun SyncAside(sync: WebDAVSync, modifier: Modifier) {
+    val toast = LocalTvToast.current
+    val scope = rememberCoroutineScope()
+    var result by remember { mutableStateOf<String?>(null) }
+    var isError by remember { mutableStateOf(false) }
+    val onDone: (String, Boolean) -> Unit = { message, failed -> result = message; isError = failed; toast.show(message) }
+    CompositionLocalProvider(LocalTvCatchAll provides SYNC_ASIDE) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(TvDimens.spaceLg)) {
+            Text("WebDAV 多端同步", color = IdjThemeColors.text, fontSize = TvDimens.textDisplay, fontWeight = FontWeight.ExtraBold)
+            StatusCard(sync)
+            ActionButtons(sync) { kind -> runOperation(sync, scope, kind, onDone) }
+            result?.let { Text(it, color = if (isError) IdjThemeColors.danger else IdjThemeColors.ok, fontSize = TvDimens.textSmall, modifier = Modifier.testTag("sync:result")) }
+            PulledSection(sync.lastPulled)
+        }
+    }
+}
+
+/** 右栏随页面滚动：快捷填充、服务器配置、自动同步、管理。 */
+@Composable
+private fun SyncMain(sync: WebDAVSync, modifier: Modifier) {
+    val toast = LocalTvToast.current
+    val host = LocalTvOverlayHost.current
+    CompositionLocalProvider(LocalTvCatchAll provides SYNC_MAIN) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) { MainGroups(sync, host, toast) }
     }
 }
 

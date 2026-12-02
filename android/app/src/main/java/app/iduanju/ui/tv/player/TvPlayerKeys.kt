@@ -10,7 +10,6 @@ import app.iduanju.ui.player.PlayerSession
 import app.iduanju.ui.tv.TvKey
 import app.iduanju.ui.tv.TvKeys
 import app.iduanju.ui.tv.focus.TvFocusRegistry
-import kotlinx.coroutines.Job
 
 /** 遥控器快进 / 快退的步长（开发说明 §4 第 9 条）。 */
 const val SEEK_STEP_MS = 10_000L
@@ -28,9 +27,6 @@ const val SEEK_KEY = "player:seek"
 class TvPlayerKeys(private val session: PlayerSession, private val registry: TvFocusRegistry) {
     var isChromeVisible by mutableStateOf(true)
         private set
-    var hideJob: Job? = null
-    /** 有弹层打开时不自动隐藏（由页面在打开 / 关闭面板时设置）。 */
-    var isOverlayOpen: Boolean = false
     /** 每次按键递增，用来重新开始 5 秒自动隐藏计时。 */
     var actionTick by mutableIntStateOf(0)
         private set
@@ -40,7 +36,6 @@ class TvPlayerKeys(private val session: PlayerSession, private val registry: TvF
     }
 
     fun hideChrome() {
-        hideJob?.cancel()
         isChromeVisible = false
     }
 

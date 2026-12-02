@@ -110,7 +110,6 @@ private fun PlayerLifecycle(session: PlayerSession) {
 @Composable
 private fun PlayerChromeTiming(keys: TvPlayerKeys, session: PlayerSession, host: TvOverlayHost, onOverlayClosed: () -> Unit) {
     LaunchedEffect(host.isShowing) {
-        keys.isOverlayOpen = host.isShowing
         if (!host.isShowing) { onOverlayClosed(); keys.showChrome() }
     }
     LaunchedEffect(keys.isChromeVisible, keys.actionTick, session.playing, host.isShowing) {

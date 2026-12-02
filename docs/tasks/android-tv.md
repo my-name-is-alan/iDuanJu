@@ -189,3 +189,16 @@ class HomeFeedState : ViewModel() {
 - 不显示「来自 iPhone」来源设备（§8 第 1 条）。
 - 原型「我的 → 演示数据 / 重置演示数据」「同步页的演示分组」「导出完整备份下载」是演示专用，电视端不做；「从备份文件恢复」在电视上提示使用 WebDAV。
 - 原型 CSS 渐变海报在电视端改为真实封面 + 无图占位块。
+
+## 11. 实际落地（M1–M6 完成后回填）
+
+与 §2 计划的差异及原因：
+
+- 焦点引擎按计划落在 `focus/`（`TvFocusable` / `TvFocusRegistry` / `TvFocusEngine` / `TvScopes` / `TvMemory`），页面容器 `TvPage`、页面骨架 `TvPageShell` 也放在 `focus/`，没有单独的 `TvFocusHost.kt`：根节点按键分发 `TvKeyDispatcher` 与 CompositionLocal 都在 `TvScopes.kt`。
+- `HomeFeedState` 的边界：`HomeFeedModel.kt` 承接原 `HomeScreen.kt` 的页面列表（`homePages` / `allManageableHomePages` / `homeTopBarEntries`）与插件子榜（`buildPluginSubTabs` / `PluginEditorialCache`）；`HomeFeedState`（ViewModel）对外提供页面、子榜、选中子榜、插件首页引导与榜单加载。手机端只把 `PluginEditorialPage.bootstrap()` 改为调用 `feed.bootstrap()`，其余组合逻辑不动。
+- 电视首页不承载的页面：频道工作台、漫画、小说（§1 不做）；采集站 / 黄果首页在电视端给出提示并引导到找剧 / 搜索（它们的货架数据不在 `BoardSpec` 体系内）。
+- 搜索页的输入：系统输入法通过 `BasicTextField` + `SoftwareKeyboardController`；模拟器的 LatinIME 在电视镜像上不弹出，因此额外提供「屏幕键盘」入口（英文与数字）作为兜底，中文仍依赖系统输入法。
+- 同步页的「演示」「模拟 iPhone 观看新进度」「导出完整备份下载」是原型演示专用，电视端不做；`AppBackup.restore` 的 `RestoreSummary` 增加 `pulled` 字段带出本次拉下来的进度，`WebDAVSync.lastPulled` 暴露给同步页。
+- 片源管理在夹具环境（无插件）下分组列表为空，只剩「添加片源」与「播放设置」；按类型分组与全开 / 全停逻辑已实现，但只在装有插件时可见。
+
+实际文件清单见最终报告 §5。

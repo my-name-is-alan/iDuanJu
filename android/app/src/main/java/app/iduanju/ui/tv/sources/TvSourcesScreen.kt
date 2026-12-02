@@ -53,23 +53,30 @@ private val KIND_ICONS = mapOf("短剧" to TvIcon.Bolt, "长视频" to TvIcon.Mo
 @Composable
 fun TvSourcesScreen() {
     val plugins = IdjApp.instance.plugins.plugins
+    TvPage(routeKey = TvRoutes.SOURCES, initialFocus = { plugins.firstOrNull()?.let { "sources:toggle:${it.id}" } ?: "sources:add:url" }) {
+        TvPageShell {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceXxl)) {
+                SourcesAside(plugins)
+                SourcesMain(plugins, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** 右栏：按类型分组的开关、添加片源、播放设置。 */
+@Composable
+private fun SourcesMain(plugins: List<PluginStore.Installed>, modifier: Modifier) {
     val toast = LocalTvToast.current
     val host = LocalTvOverlayHost.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val speed = remember { mutableStateOf(PlayerPrefs.getSpeed(ctx)) }
     val autoNext = remember { mutableStateOf(PlayerPrefs.getAutoNext(ctx)) }
-    TvPage(routeKey = TvRoutes.SOURCES, initialFocus = { plugins.firstOrNull()?.let { "sources:toggle:${it.id}" } ?: "sources:add:url" }) {
-        TvPageShell {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceXxl)) {
-                SourcesAside(plugins)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
-                    pluginGroups(plugins).forEach { (kind, list) -> KindGroup(kind, list, toast) }
-                    AddSection { openTextEntry(host, app.iduanju.ui.tv.components.TvTextEntrySpec(title = "从网址添加片源", placeholder = "插件包或订阅的 http(s) 地址", snippets = listOf("https://", "http://")) { url -> scope.launch { install(url, toast) } }) }
-                    PlaybackSection(speed, autoNext, ctx, host, toast)
-                }
-            }
-        }
+    val onInstall: (String) -> Unit = { url -> scope.launch { install(url, toast) } }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
+        pluginGroups(plugins).forEach { (kind, list) -> KindGroup(kind, list, toast) }
+        AddSection(host, onInstall)
+        PlaybackSection(speed, autoNext, ctx, host, toast)
     }
 }
 
@@ -130,11 +137,13 @@ private fun SourceRow(p: PluginStore.Installed, kind: String, toast: app.iduanju
         trailing = { TvToggleSwitch(p.enabled) })
 }
 
+/** 添加片源：电视上没有文件管理器，用屏幕键盘输入网址下载插件包。 */
 @Composable
-private fun AddSection(onAdd: () -> Unit) {
+private fun AddSection(host: app.iduanju.ui.tv.components.TvOverlayHost, onInstall: (String) -> Unit) {
+    val spec = app.iduanju.ui.tv.components.TvTextEntrySpec(title = "从网址添加片源", placeholder = "插件包或订阅的 http(s) 地址", snippets = listOf("https://", "http://"), onSubmit = onInstall)
     Column {
         TvGroupHeader("添加片源")
-        TvListGroup { TvListRow("sources:add:url", "从网址添加", onAdd, icon = TvIcon.Link, subtitle = "输入插件包或订阅地址") }
+        TvListGroup { TvListRow("sources:add:url", "从网址添加", { openTextEntry(host, spec) }, icon = TvIcon.Link, subtitle = "输入插件包或订阅地址") }
     }
 }
 

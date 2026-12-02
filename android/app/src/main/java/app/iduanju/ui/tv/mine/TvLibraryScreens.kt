@@ -85,16 +85,30 @@ fun TvHistoryScreen() {
     val records = remember(lib.history.size) { lib.continueWatching.filter { TvSourceRepo.isShowVisible(it.seriesId) } }
     TvPage(routeKey = TvRoutes.HISTORY, initialFocus = { records.firstOrNull()?.let { "history:row:${it.seriesId}" } ?: "history:empty:home" }) {
         TvPageShell {
-            val hasRecords = records.isNotEmpty()
-            PageHeader("观看历史", if (hasRecords) "共 ${records.size} 部 · OK 键续播，右侧 ✕ 删除" else null,
-                actions = if (hasRecords) ({ TvButton("history:clear", "清空", { host.confirm("清空全部观看记录？", "只删除本机的观看进度，收藏不受影响。", "清空 ${records.size} 条记录") { lib.clearHistory(); toast.show("已清空观看记录"); registry.requestFocus("history:empty:home") } }, icon = { app.iduanju.ui.tv.components.TvIconView(TvIcon.Delete, tint = IdjThemeColors.secondary) }) }) else null)
-            if (!hasRecords) { LibraryEmpty("history:empty:home", "还没有观看记录", "看过的剧会按最近观看排在这里，可从上次的位置继续"); return@TvPageShell }
-            Column(verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXs)) {
-                records.forEach { p ->
-                    val neighbor = neighborKey(records.map { it.seriesId }, p.seriesId)?.let { "history:row:$it" } ?: "history:empty:home"
-                    HistoryItem(p, onResume = { navigate(Routes.resume(p)) }, onRemove = { lib.removeProgress(p.seriesId); toast.show("已删除观看记录"); registry.requestFocus(neighbor) }, neighbor = neighbor)
-                }
-            }
+            if (records.isEmpty()) { LibraryEmpty("history:empty:home", "还没有观看记录", "看过的剧会按最近观看排在这里，可从上次的位置继续"); return@TvPageShell }
+            PageHeader("观看历史", "共 ${records.size} 部 · OK 键续播，右侧 ✕ 删除", actions = { ClearHistoryButton(records.size, host, toast, registry) })
+            HistoryList(records, onResume = { navigate(Routes.resume(it)) }, onRemove = { p, neighbor ->
+                lib.removeProgress(p.seriesId); toast.show("已删除观看记录"); registry.requestFocus(neighbor); Unit
+            })
+        }
+    }
+}
+
+@Composable
+private fun ClearHistoryButton(count: Int, host: app.iduanju.ui.tv.components.TvOverlayHost, toast: app.iduanju.ui.tv.focus.TvToast, registry: app.iduanju.ui.tv.focus.TvFocusRegistry) {
+    val onConfirm: () -> Unit = { app.iduanju.IdjApp.instance.library.clearHistory(); toast.show("已清空观看记录"); registry.requestFocus("history:empty:home"); Unit }
+    TvButton("history:clear", "清空", { host.confirm("清空全部观看记录？", "只删除本机的观看进度，收藏不受影响。", "清空 $count 条记录", onConfirm) },
+        icon = { app.iduanju.ui.tv.components.TvIconView(TvIcon.Delete, tint = IdjThemeColors.secondary) })
+}
+
+/** 历史列表：每行右侧单独的 ✕；删除后焦点落到相邻的那一行（原型 neighborOf）。 */
+@Composable
+private fun HistoryList(records: List<WatchProgress>, onResume: (WatchProgress) -> Unit, onRemove: (WatchProgress, String) -> Unit) {
+    val ids = records.map { it.seriesId }
+    Column(verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXs)) {
+        records.forEach { p ->
+            val neighbor = neighborKey(ids, p.seriesId)?.let { "history:row:$it" } ?: "history:empty:home"
+            HistoryItem(p, onResume = { onResume(p) }, onRemove = { onRemove(p, neighbor) })
         }
     }
 }
@@ -107,7 +121,7 @@ internal fun neighborKey(ids: List<String>, removedId: String): String? {
 
 /** 原版 HistoryRow：小海报、标题、「看到第N集 · m:ss」、进度条，右侧单独的 ✕。 */
 @Composable
-private fun HistoryItem(p: WatchProgress, onResume: () -> Unit, onRemove: () -> Unit, neighbor: String) {
+private fun HistoryItem(p: WatchProgress, onResume: () -> Unit, onRemove: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceMd)) {
         val focus = tvFocus(key = "history:row:${p.seriesId}", onClick = onResume, shape = RoundedCornerShape(TvDimens.cardRadius), zone = "history:list")
         val c = IdjThemeColors

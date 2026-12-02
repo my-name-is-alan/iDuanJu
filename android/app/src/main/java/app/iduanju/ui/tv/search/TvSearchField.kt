@@ -109,14 +109,18 @@ private fun TextField(vm: TvSearchState, placeholder: String, keyboard: androidx
         textStyle = TextStyle(color = c.bg, fontSize = TvDimens.textBody),
         cursorBrush = SolidColor(c.bg),
         singleLine = true,
-        decorationBox = { inner ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceSm)) {
-                TvIconView(TvIcon.Search, tint = c.bg)
-                if (vm.query.isEmpty()) Text(placeholder, color = c.bg.copy(alpha = 0.6f), fontSize = TvDimens.textBody, maxLines = 1)
-                inner()
-            }
-        },
+        decorationBox = { inner -> FieldDecoration(placeholder, vm.query.isEmpty(), inner) },
     )
+}
+
+@Composable
+private fun FieldDecoration(placeholder: String, isEmpty: Boolean, inner: @Composable () -> Unit) {
+    val c = IdjThemeColors
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceSm)) {
+        TvIconView(TvIcon.Search, tint = c.bg)
+        if (isEmpty) Text(placeholder, color = c.bg.copy(alpha = 0.6f), fontSize = TvDimens.textBody, maxLines = 1)
+        inner()
+    }
 }
 
 /** 联想列表（PluginVideo.suggestions）：按 OK 填入输入框并搜索。 */

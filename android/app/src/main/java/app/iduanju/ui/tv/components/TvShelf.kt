@@ -51,9 +51,9 @@ fun TvClipRow(
 @Composable
 fun TvShelf(
     title: String?,
+    scroll: androidx.compose.foundation.ScrollState,
     modifier: Modifier = Modifier,
     action: Triple<String, String, () -> Unit>? = null,
-    trailing: (@Composable () -> Unit)? = null,
     cards: @Composable () -> Unit,
 ) {
     Column(modifier.padding(top = TvDimens.spaceLg)) {
