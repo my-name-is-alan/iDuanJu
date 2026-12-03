@@ -134,6 +134,15 @@
   background: var(--color-on-accent);
 }
 
+/* 未聚焦时主按钮是 accentSoft 底，进度条改用 accent 色系保持可读 */
+.home-hero-play:not(.is-focused) .progress {
+  background: var(--color-glass-border);
+}
+
+.home-hero-play:not(.is-focused) .progress-fill {
+  background: var(--color-accent);
+}
+
 .home-hero-dots {
   display: flex;
   align-items: center;

@@ -165,6 +165,13 @@
   background: var(--color-player-button);
 }
 
+.player-transport.is-focused {
+  background: var(--color-text);
+  color: var(--color-bg);
+  transform: scale(var(--focus-scale));
+  box-shadow: var(--focus-glow);
+}
+
 .player-transport[data-focus='player:toggle'] {
   width: 5.5rem;
   height: 5.5rem;

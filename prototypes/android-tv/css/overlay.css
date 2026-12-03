@@ -121,8 +121,8 @@
 .toast {
   position: absolute;
   z-index: 30;
-  left: 50%;
-  bottom: var(--space-xxl);
+  left: var(--safe-x);
+  bottom: var(--safe-y);
   max-width: 60rem;
   padding: var(--space-sm) var(--space-xl);
   border-radius: var(--radius-hero);
@@ -131,14 +131,14 @@
   backdrop-filter: blur(var(--blur-frosted));
   font-size: var(--text-body);
   opacity: 0;
-  transform: translate(-50%, 1rem);
+  transform: translateY(1rem);
   transition: opacity var(--duration) var(--ease), transform var(--duration) var(--ease);
   pointer-events: none;
 }
 
 .toast.is-visible {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translateY(0);
 }
 
 @keyframes overlay-fade {

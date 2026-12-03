@@ -40,8 +40,10 @@
   z-index: 1;
   top: 9cqw;
   right: 8cqw;
-  max-block-size: 112cqw;
+  max-block-size: 88cqw;
   overflow: hidden;
+  /* 底部渐隐，防止长标题延伸到浅色底块或折成两列 */
+  mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
   writing-mode: vertical-rl;
   font-family: var(--font-serif);
   font-size: 13cqw;
@@ -50,6 +52,13 @@
   letter-spacing: 0.05em;
   color: color-mix(in srgb, var(--c1) 45%, var(--color-text));
   text-shadow: 0 0.3cqw 2.5cqw var(--color-poster-shadow);
+}
+
+/* 小缩略图上的竖排标题只剩噪点，直接不画 */
+@container (max-width: 96px) {
+  .poster-art-title {
+    display: none;
+  }
 }
 
 /* 宽卡片的剧名由卡片浮层展示，海报上不再重复，避免压到播放钮 */
