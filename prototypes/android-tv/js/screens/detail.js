@@ -3,6 +3,9 @@
 (() => {
   const DETAIL_KEY_PREFIX = 'detail';
 
+  /** 演员列表：数据里漫剧用「配音：」标注，统一去掉前缀，避免拼出「主演：配音：顾舟」。 */
+  const castLabel = (show) => show.cast.map((name) => name.replace(/^配音：/, '')).join(' / ');
+
   const detailActions = (show) => {
     const { label, progress } = resumeTarget(show);
     const isFavorite = Store.isFavorite(show.id);
@@ -33,7 +36,7 @@
     const closeButton = focusable('button.btn.is-glass', 'intro:close', () => handle.close(), ['关闭']);
     handle = Overlay.open({
       title: show.title,
-      subtitle: `主演：${show.cast.join(' / ')}`,
+      subtitle: `主演：${castLabel(show)}`,
       content: [h('p.sheet-message', { text: show.desc }), h('div.sheet-actions', {}, [closeButton])]
     });
   };
@@ -47,7 +50,7 @@
       h('p.detail-stats', { text: `${formatHeat(show.heat)}热度 · ${show.favorites}万收藏 · ${show.year}` }),
       detailActions(show),
       h('div.detail-tags', {}, show.genres.map(tag)),
-      h('p.detail-cast', { text: `主演：${show.cast.join(' / ')}` }),
+      h('p.detail-cast', { text: `主演：${castLabel(show)}` }),
       h('p.detail-desc', { text: show.desc })
     ]);
   };
@@ -67,7 +70,7 @@
         state: entry.state.picker,
         currentEpisode: progress?.episode ?? 0,
         onChange: (next) => { entry.state.picker = next; Router.refresh(); },
-        onPick: (episode) => Actions.play(show.id, episode)
+        onPick: (episode) => Actions.play(show.id, episode, entry.state.picker.lineId)
       })
     ]);
   };

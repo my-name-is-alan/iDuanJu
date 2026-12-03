@@ -6,7 +6,9 @@ const Overlay = (() => {
   let host = null;
 
   const close = (layer) => {
-    layers.splice(layers.indexOf(layer), 1);
+    const index = layers.indexOf(layer);
+    // 同一弹层重复 close 时 indexOf 为 -1，splice(-1, 1) 会误删栈顶的其他弹层
+    if (index >= 0) layers.splice(index, 1);
     layer.root.remove();
     Router.syncScopes();
     if (!(layer.returnKey && Focus.focusKey(layer.returnKey))) Focus.focusFirst();

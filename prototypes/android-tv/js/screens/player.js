@@ -141,7 +141,8 @@
       episode: entry.params.episode,
       speed: Store.getSpeed(),
       quality: PLAYER_QUALITIES[0].id,
-      lineId: Catalog.linesFor(Catalog.showById(entry.params.showId))[0].id,
+      // 详情页选集带入的线路优先；缺省用第一条线路
+      lineId: entry.params.lineId ?? Catalog.linesFor(Catalog.showById(entry.params.showId))[0].id,
       lastSavedAt: 0,
       listeners: new AbortController(),
       video: h('video.player-video', { attrs: { preload: 'auto', playsinline: '' } })
