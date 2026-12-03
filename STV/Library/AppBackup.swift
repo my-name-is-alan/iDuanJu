@@ -498,11 +498,11 @@ enum AppBackup {
     /// - Parameter removals: WebDAV 三方合并算出的本机待删条目与键；手动恢复备份时为空。
     static func restore(from rawData: Data, removing removals: SyncRemovals = .none) async throws -> RestoreSummary {
         guard isBackupData(rawData) else { throw BackupError.invalidFormat }
-        await MainActor.run {
-            LibraryStore.shared.flush()
-            removePluginsBeforeRestore(removals)
-        }
+        await MainActor.run { LibraryStore.shared.flush() }
         await TVBoxStore.shared.flushForBackup()
+        // 动手前拍一张状态快照：结束时用它判断这一轮恢复到底有没有真的改动本机数据。
+        let before = await HomeRestoreSnapshot.capture()
+        await MainActor.run { removePluginsBeforeRestore(removals) }
         let removedRepos = removals.ids(in: SyncArchiveDoc.CollectionName.tvboxRepos)
         let removedDepots = removals.ids(in: SyncArchiveDoc.CollectionName.tvboxDepots)
 
@@ -603,26 +603,16 @@ enum AppBackup {
             if let portable = decoded.archive.portable {
                 applyPortable(portable)
             }
-            PluginStore.shared.reloadFromDisk()
-            PluginAccountManager.shared.reloadFromDefaults()
-            CMSStore.shared.reloadFromDefaults()
-            SourceGate.shared.reloadFromDefaults()
-            LibraryStore.shared.reloadFromDefaults()
-            MangaStore.shared.reloadFromDefaults()
-            NovelStore.shared.reloadFromDefaults()
-            NovelPrefs.shared.reloadFromDefaults()
-            TGStore.shared.reloadFromDefaults()
-            MusicStore.shared.reloadFromDefaults()
-            LXMusicSourceStore.shared.reloadFromDisk()
-            MusicFreePluginStore.shared.reloadFromDisk()
-            ContentFilterStore.shared.reloadFromDefaults()
-            LegadoSourceState.reloadFromDefaults()
-            LegadoCookies.reloadFromDefaults()
-            LegadoVars.reloadFromDefaults()
-            AppThemeStore.shared.reloadFromDefaults()
-            DanmakuSettings.shared.reloadFromDefaults()
-            BoardCache.shared.clearAll()
-            ActorRankStore.shared.invalidate()
+        }
+        // 写回完成后再比一次：文件哈希在后台线程做，随后的 Store 重载只读不写，不算进这次比对。
+        let changed = await HomeRestoreSnapshot.capture().differs(from: before)
+        await MainActor.run {
+            if changed {
+                reloadStoresAfterRestore()
+                ActorRankStore.shared.invalidate()
+            }
+            // 只有真改动了本机数据才清首页缓存；备份与本机一致时首页与各 Store 都保持原样。
+            BoardCache.shared.reloadIfChanged(changed)
             if !decoded.legadoSources.isEmpty {
                 _ = LegadoSourceStore.shared.add(decoded.legadoSources)
             } else {
@@ -646,6 +636,28 @@ enum AppBackup {
         }
         Task { await writeAutoBackupIfNeeded(force: true) }
         return summary
+    }
+
+    /// 恢复写回后重载所有与恢复相关的 Store。没有实际改动时不必调用：重载本身会重置剧星榜等首页状态。
+    @MainActor
+    private static func reloadStoresAfterRestore() {
+        PluginStore.shared.reloadFromDisk()
+        PluginAccountManager.shared.reloadFromDefaults()
+        CMSStore.shared.reloadFromDefaults()
+        SourceGate.shared.reloadFromDefaults()
+        LibraryStore.shared.reloadFromDefaults()
+        MangaStore.shared.reloadFromDefaults()
+        NovelStore.shared.reloadFromDefaults()
+        NovelPrefs.shared.reloadFromDefaults()
+        TGStore.shared.reloadFromDefaults()
+        MusicStore.shared.reloadFromDefaults()
+        LXMusicSourceStore.shared.reloadFromDisk()
+        MusicFreePluginStore.shared.reloadFromDisk()
+        ContentFilterStore.shared.reloadFromDefaults()
+        LegadoSourceState.reloadFromDefaults()
+        LegadoCookies.reloadFromDefaults()
+        LegadoVars.reloadFromDefaults()
+        DanmakuSettings.shared.reloadFromDefaults()
     }
 
     // MARK: Automatic Files-App Anti-Revoke Snapshot
@@ -756,7 +768,7 @@ enum AppBackup {
         return archive
     }
 
-    private nonisolated static func shouldBackupDefaultsKey(_ k: String) -> Bool {
+    nonisolated static func shouldBackupDefaultsKey(_ k: String) -> Bool {
         guard k.hasPrefix("stv.") || k.hasPrefix("novel.") || k.hasPrefix("legado.") else { return false }
         // 设备本地键（WebDAV 凭据、红果登录、设备 ID、播放内核等）不导出也不导入。
         return !SyncDefaultsKeys.isDeviceLocal(k)

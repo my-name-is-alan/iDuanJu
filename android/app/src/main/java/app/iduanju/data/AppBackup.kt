@@ -35,7 +35,13 @@ import app.iduanju.novel.NovelProgressStore
 import app.iduanju.novel.NovelSyncBus
 import app.iduanju.plugin.PluginStore
 import app.iduanju.ui.home.BoardCache
+import app.iduanju.ui.home.HomeCacheRevision
+import app.iduanju.ui.home.HomeFingerprint
+import app.iduanju.ui.home.HomeStateSnapshot
 import app.iduanju.ui.home.PluginEditorialCache
+import app.iduanju.ui.home.applyRestore
+import app.iduanju.ui.home.homeRefreshGate
+import app.iduanju.ui.home.toFingerprint
 import app.iduanju.ui.profile.invalidateActorRanking
 import app.iduanju.ui.search.clearSearchHotCache
 import com.google.gson.Gson
@@ -642,6 +648,8 @@ object AppBackup {
     /** 恢复已解析的归档；WebDAV 同步传入写回了合并结果的 R'。 */
     internal suspend fun restore(ctx: Context, parsed: JSONObject): RestoreSummary {
         val app = IdjApp.instance
+        // 恢复前的首页结构：收尾时比对，只有真的变了才重建首页缓存。主线程只读状态，文件摘要走 IO。
+        homeRefreshGate.begin(homeFingerprint(app))
         withContext(Dispatchers.Main.immediate) { app.library.flush() }
         app.tvbox.flushForBackup()
 
@@ -837,13 +845,10 @@ object AppBackup {
             app.musicFreeStore.reloadFromDisk()
             app.contentFilter.reloadFromPrefs()
             root.optJSONObject("portable")?.let { pulled.addAll(mergePortable(ctx, app, it)) }
-            BoardCache.clearAll()
-            PluginEditorialCache.categories.clear()
-            PluginEditorialCache.selectedTab.clear()
-            clearSearchHotCache()
-            invalidateActorRanking()
             NovelSyncBus.notifySynced()
         }
+        // 首页结构没变就什么都不清：否则榜单被清空、而首页的加载副作用不会重跑，会一直卡在加载态。
+        applyHomeRestore(app)
         app.tvbox.reloadFromDisk()
 
         val bookSourcesCount = runCatching {
@@ -865,6 +870,27 @@ object AppBackup {
                 pulled = pulled.toList(),
             )
         }
+    }
+
+    /** 首页结构指纹：状态快照在主线程读，插件脚本摘要交给 IO 线程，主线程不做文件 I/O。 */
+    private suspend fun homeFingerprint(app: IdjApp): HomeFingerprint =
+        withContext(Dispatchers.Main.immediate) { HomeStateSnapshot.of(app) }.toFingerprint(app.filesDir)
+
+    /** 恢复收尾：首页结构真的变了才重建缓存并通知首页重载；没有实际变更时首页完全不动。 */
+    private suspend fun applyHomeRestore(app: IdjApp) {
+        homeRefreshGate.applyRestore(homeFingerprint(app)) {
+            withContext(Dispatchers.Main.immediate) { resetHomeCaches() }
+        }
+    }
+
+    /** 一起清掉依赖首页结构的派生缓存（榜单、插件首页分类、搜索热词、剧星榜），最后推进修订号让首页重载。 */
+    private fun resetHomeCaches() {
+        BoardCache.clearAll()
+        PluginEditorialCache.categories.clear()
+        PluginEditorialCache.selectedTab.clear()
+        clearSearchHotCache()
+        invalidateActorRanking()
+        HomeCacheRevision.bump()
     }
 
     private fun mergePluginCookiesFile(file: File, incArr: JSONArray) {

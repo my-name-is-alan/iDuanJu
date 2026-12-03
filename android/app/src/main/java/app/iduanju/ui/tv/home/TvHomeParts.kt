@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import app.iduanju.plugin.PluginStore
 import app.iduanju.ui.home.BoardCache
+import app.iduanju.ui.home.HomeCacheRevision
 import app.iduanju.ui.home.HomeFeedState
 import app.iduanju.ui.theme.IdjThemeColors
 import app.iduanju.ui.tv.TvKey
@@ -45,8 +46,9 @@ class TvHomeOverlays {
 @Composable
 internal fun HomeBoardLoaders(feed: HomeFeedState, context: TvHomeContext) {
     val page = context.page ?: return
-    LaunchedEffect(page.key) { (page.ref?.target as? PluginStore.Installed)?.let { feed.bootstrap(it, force = false) } }
-    LaunchedEffect(page.key, context.tab?.id) { context.tab?.boards?.forEach { loadBoard(feed, page, it) } }
+    // 修订号参与 key：同步重建了首页缓存（含插件分类）后电视端也要重新拉榜与引导，否则货架一直是空的。
+    LaunchedEffect(page.key, HomeCacheRevision.value) { (page.ref?.target as? PluginStore.Installed)?.let { feed.bootstrap(it, force = false) } }
+    LaunchedEffect(page.key, context.tab?.id, HomeCacheRevision.value) { context.tab?.boards?.forEach { loadBoard(feed, page, it) } }
 }
 
 private suspend fun loadBoard(feed: HomeFeedState, page: TvHomePage, board: TvHomeBoard) {
