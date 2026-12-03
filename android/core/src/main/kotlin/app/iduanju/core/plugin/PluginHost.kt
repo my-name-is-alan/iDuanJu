@@ -224,17 +224,6 @@ class PluginHost(
     fun importCookies(urlStr: String, rawCookieHeader: String) {
         val url = urlStr.toHttpUrlOrNull() ?: return
         if (rawCookieHeader.isBlank()) return
-        val hostParts = url.host.lowercase().split('.').filter { it.isNotEmpty() }
-        val targetDomain = if (hostParts.size >= 3) {
-            val last2 = "${hostParts[hostParts.size - 2]}.${hostParts[hostParts.size - 1]}"
-            if (last2 in setOf("com.cn", "net.cn", "org.cn", "co.kr", "co.jp", "co.uk") && hostParts.size >= 4) {
-                "${hostParts[hostParts.size - 3]}.$last2"
-            } else {
-                last2
-            }
-        } else {
-            url.host
-        }
         val parsed = rawCookieHeader.split(';').mapNotNull { part ->
             val trimmed = part.trim()
             val eq = trimmed.indexOf('=')
@@ -242,11 +231,12 @@ class PluginHost(
             val name = trimmed.substring(0, eq).trim()
             val value = trimmed.substring(eq + 1).trim()
             if (name.isEmpty()) return@mapNotNull null
+            // 只通过 cookieShare 白名单跨域，私有 Cookie 不得随父域名扩散
             runCatching {
                 Cookie.Builder()
                     .name(name)
                     .value(value)
-                    .domain(targetDomain)
+                    .hostOnlyDomain(url.host)
                     .path("/")
                     .expiresAt(System.currentTimeMillis() + 30L * 24 * 60 * 60_000L)
                     .build()
