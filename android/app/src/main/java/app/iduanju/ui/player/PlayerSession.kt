@@ -381,6 +381,8 @@ class PlayerSession internal constructor(
         streams = emptyList(); stream = null; danmakuUrl = null
         ended = false
         replay = null
+        holding = false
+        holdLocked = false
         load(positionMs = null, switching = switching)
     }
 
@@ -406,6 +408,8 @@ class PlayerSession internal constructor(
     fun backToLive() {
         if (replay == null) return
         replay = null
+        holding = false
+        holdLocked = false
         resetAttempts()
         streams = emptyList(); stream = null
         hint = "已返回直播"

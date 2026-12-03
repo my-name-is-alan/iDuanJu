@@ -161,6 +161,8 @@ class AppController extends ChangeNotifier {
   bool verticalDramaMode = false;
   bool playerDrawerOpen = true;
   double playbackSpeed = 1.0;
+  double videoVolume = 1.0;
+  bool videoMuted = false;
   bool loadingPlayer = false;
   bool playerBuffering = false;
   bool videoFirstFrameReady = false;
@@ -349,6 +351,9 @@ class AppController extends ChangeNotifier {
         playerBuffering = buf;
         notifyListeners();
       }
+      if (!buf) {
+        _checkMarkFirstFrameReady();
+      }
     }));
     _subs.add(videoPlayer.stream.width.listen((w) {
       if (_disposed) return;
@@ -385,7 +390,7 @@ class AppController extends ChangeNotifier {
     }));
     _subs.add(videoPlayer.stream.position.listen((pos) {
       if (_disposed) return;
-      if (pos.inMilliseconds > 80) {
+      if (!videoFirstFrameReady && pos.inMilliseconds >= 50) {
         _checkMarkFirstFrameReady();
       }
       if (activeDetail != null && pos.inSeconds > 0 && pos.inSeconds % 10 == 0) {
@@ -419,6 +424,21 @@ class AppController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  static bool shouldMarkFirstFrameReady({
+    required int width,
+    required int height,
+    required Duration position,
+    required bool buffering,
+  }) {
+    if (buffering) return false;
+    // Wait until initial buffering finishes and playback actually advances instead of lifting
+    // the loading curtain merely because playlist metadata / duration arrived.
+    if (width > 0 && height > 0) {
+      return position.inMilliseconds >= 50;
+    }
+    return position.inMilliseconds >= 300;
+  }
+
   void _checkMarkFirstFrameReady() {
     if (_disposed || _openingVideo || videoFirstFrameReady || loadingPlayer || !hasActiveVideo) {
       return;
@@ -426,32 +446,49 @@ class AppController extends ChangeNotifier {
     final w = videoPlayer.state.width ?? videoPlayer.state.videoParams.w ?? 0;
     final h = videoPlayer.state.height ?? videoPlayer.state.videoParams.h ?? 0;
     final pos = videoPlayer.state.position;
-    final dur = videoPlayer.state.duration;
-    // Require real decoded video dimensions (or confirmed audio/video timeline advance) before lifting curtain
-    if ((w > 0 && h > 0) && (pos > Duration.zero || dur > Duration.zero || videoPlayer.state.playing)) {
+    final buffering = videoPlayer.state.buffering;
+    if (shouldMarkFirstFrameReady(width: w, height: h, position: pos, buffering: buffering)) {
       videoFirstFrameReady = true;
-      playerBuffering = false;
+      playerBuffering = buffering;
       _blackScreenWatchdog?.cancel();
       notifyListeners();
       _schedulePrebufferNextEpisodes(_playGen);
     }
   }
 
-  void _armBlackScreenWatchdog(int gen) {
+  void _armBlackScreenWatchdog(int gen, {int stage = 0}) {
     _blackScreenWatchdog?.cancel();
-    _blackScreenWatchdog = Timer(const Duration(milliseconds: 6500), () {
+    final wait = stage == 0 ? const Duration(milliseconds: 6500) : const Duration(milliseconds: 11500);
+    _blackScreenWatchdog = Timer(wait, () {
       if (_disposed || gen != _playGen || videoFirstFrameReady || loadingPlayer || floatingVideoActive) {
         return;
       }
       if (!hasActiveVideo || _activeStreamUrl == null || _activeStreamUrl!.isEmpty) return;
+      final w = videoPlayer.state.width ?? videoPlayer.state.videoParams.w ?? 0;
+      final h = videoPlayer.state.height ?? videoPlayer.state.videoParams.h ?? 0;
+      final pos = videoPlayer.state.position;
+      // Only trigger quick GPU black-screen fallback when playback is already advancing without video dimensions.
+      if (!usingSoftwareFallback && pos > Duration.zero && (w == 0 || h == 0)) {
+        unawaited(_fallbackToSoftwareDecode(gen));
+        return;
+      }
+      // Slow overseas / long-video CDNs may still be buffering segment 0 at 6.5s: allow up to 18s total.
+      if (stage == 0 && (videoPlayer.state.buffering || pos == Duration.zero)) {
+        _armBlackScreenWatchdog(gen, stage: 1);
+        return;
+      }
       if (!usingSoftwareFallback) {
         unawaited(_fallbackToSoftwareDecode(gen));
-      } else if (videoPlayer.state.position == Duration.zero &&
-          videoPlayer.state.duration == Duration.zero &&
-          (videoPlayer.state.width ?? 0) == 0) {
-        playerBuffering = false;
-        playerError = '视频加载超时或出现黑屏，请点击重试或切换清晰度/线路';
-        notifyListeners();
+      } else {
+        final streams = activePlayResult?.streams ?? const [];
+        if (activeStreamIndex + 1 < streams.length) {
+          showToast('当前线路加载超时，已自动切换备用线路');
+          unawaited(selectStream(activeStreamIndex + 1));
+        } else {
+          playerBuffering = false;
+          playerError = '视频加载超时或出现黑屏，请点击重试或切换清晰度/线路';
+          notifyListeners();
+        }
       }
     });
   }
@@ -495,7 +532,7 @@ class AppController extends ChangeNotifier {
     try {
       await videoPlayer.stop();
       await videoPlayer.open(_buildVideoMedia(_activeStreamUrl!, _activeStreamHeaders));
-      await videoPlayer.setRate(playbackSpeed);
+      await videoPlayer.setRate(effectiveVideoRate);
     } catch (_) {}
     _openingVideo = false;
     if (_disposed || gen != _playGen) return;
@@ -575,7 +612,9 @@ class AppController extends ChangeNotifier {
         videoFirstFrameReady = false;
         playerBuffering = true;
         floatingVideoActive = false;
-        playbackSpeed = rate;
+        if (!isPlayingLive) {
+          playbackSpeed = rate;
+        }
         musicNowPlayingOpen = false;
         inspectingDetail = null;
         inspectingActor = null;
@@ -588,7 +627,7 @@ class AppController extends ChangeNotifier {
             Media(_activeStreamUrl!, httpHeaders: _activeStreamHeaders),
             play: playing,
           );
-          await videoPlayer.setRate(rate);
+          await videoPlayer.setRate(effectiveVideoRate);
           if (posMs > 800) {
             await Future<void>.delayed(const Duration(milliseconds: 220));
             await videoPlayer.seek(Duration(milliseconds: posMs));
@@ -625,7 +664,7 @@ class AppController extends ChangeNotifier {
         if (_activeStreamUrl != null && _activeStreamUrl!.isNotEmpty) {
           await videoPlayer.stop();
           await videoPlayer.open(Media(_activeStreamUrl!, httpHeaders: _activeStreamHeaders));
-          await videoPlayer.setRate(playbackSpeed);
+          await videoPlayer.setRate(effectiveVideoRate);
           _openingVideo = false;
           _checkMarkFirstFrameReady();
           _armBlackScreenWatchdog(gen);
@@ -647,6 +686,9 @@ class AppController extends ChangeNotifier {
       await refreshSnapshot();
       await refreshLogs();
       playbackSpeed = settings.defaultPlaybackSpeed.clamp(0.5, 3.0);
+      videoVolume = settings.videoVolume.clamp(0.0, 1.0).toDouble();
+      videoMuted = videoVolume <= 0.001;
+      unawaited(videoPlayer.setVolume(effectiveVideoVolume * 100.0).catchError((_) {}));
       await _configureMpvProperties(useHardware: settings.hardwareDecode);
       await _applyMusicEqPreset(settings.musicEqPreset);
       if (!settings.onboardingCompleted) {
@@ -1328,6 +1370,12 @@ class AppController extends ChangeNotifier {
   // ==================== Shell & UI State ====================
 
   bool get hasActiveVideo => activeDetail != null || activeLiveChannelTitle != null;
+  bool get isPlayingLive => activeLiveChannelTitle != null;
+  double get effectiveVideoRate => effectiveRateFor(playbackSpeed, isLive: isPlayingLive);
+  double get effectiveVideoVolume => videoMuted ? 0.0 : videoVolume.clamp(0.0, 1.0).toDouble();
+
+  static double effectiveRateFor(double speed, {required bool isLive}) =>
+      isLive ? 1.0 : speed.clamp(0.5, 3.0).toDouble();
 
   void showToast(String msg) {
     toastMessage = msg;
@@ -1433,10 +1481,18 @@ class AppController extends ChangeNotifier {
     final hwChanged = next.hardwareDecode != settings.hardwareDecode;
     final eqChanged = next.musicEqPreset != settings.musicEqPreset;
     final speedChanged = (next.defaultPlaybackSpeed - settings.defaultPlaybackSpeed).abs() > 0.01;
+    final volChanged = (next.videoVolume - settings.videoVolume).abs() > 0.005;
     settings = next;
     if (speedChanged) {
       playbackSpeed = next.defaultPlaybackSpeed.clamp(0.5, 3.0);
-      unawaited(videoPlayer.setRate(playbackSpeed).catchError((_) {}));
+      if (!isPlayingLive) {
+        unawaited(videoPlayer.setRate(playbackSpeed).catchError((_) {}));
+      }
+    }
+    if (volChanged) {
+      videoVolume = next.videoVolume.clamp(0.0, 1.0).toDouble();
+      videoMuted = videoVolume <= 0.001;
+      unawaited(videoPlayer.setVolume(effectiveVideoVolume * 100.0).catchError((_) {}));
     }
     notifyListeners();
     if (hwChanged) {
@@ -2882,7 +2938,7 @@ class AppController extends ChangeNotifier {
       await videoPlayer.stop();
       await _configureMpvProperties(useHardware: forceSoftware ? false : settings.hardwareDecode);
       await videoPlayer.open(Media(_activeStreamUrl!, httpHeaders: _activeStreamHeaders));
-      await videoPlayer.setRate(playbackSpeed);
+      await videoPlayer.setRate(effectiveVideoRate);
       _openingVideo = false;
       _armBlackScreenWatchdog(gen);
     }
@@ -3081,11 +3137,15 @@ class AppController extends ChangeNotifier {
     musicNowPlayingOpen = false;
     await _resetVideoStageForNewPlayback(clearPlayCache: true);
     final gen = _playGen;
+    activeDetail = null;
+    activePlayResult = null;
     activeLiveChannelTitle = ch.name;
     _activeStreamUrl = ch.url;
     _activeStreamHeaders = const {};
     _interruptMusicForVideo();
     await videoPlayer.open(Media(ch.url));
+    if (_disposed || gen != _playGen) return;
+    await videoPlayer.setRate(1.0);
     _openingVideo = false;
     _checkMarkFirstFrameReady();
     _armBlackScreenWatchdog(gen);
@@ -3094,12 +3154,45 @@ class AppController extends ChangeNotifier {
 
   Future<void> setPlaybackSpeed(double speed, {bool persistDefault = true}) async {
     playbackSpeed = speed;
-    await videoPlayer.setRate(speed);
+    if (!isPlayingLive) {
+      await videoPlayer.setRate(speed);
+    }
     if (persistDefault && (settings.defaultPlaybackSpeed - speed).abs() > 0.01) {
       await updateSettings(settings.copyWith(defaultPlaybackSpeed: speed));
     } else {
       notifyListeners();
     }
+  }
+
+  Future<void> setVideoVolume(double v, {bool persist = false}) async {
+    final clamped = v.clamp(0.0, 1.0).toDouble();
+    videoVolume = clamped;
+    videoMuted = clamped <= 0.001;
+    unawaited(videoPlayer.setVolume(effectiveVideoVolume * 100.0).catchError((_) {}));
+    if (persist && (settings.videoVolume - clamped).abs() > 0.005) {
+      await updateSettings(settings.copyWith(videoVolume: clamped));
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> stepVideoVolume(double delta) async {
+    final base = videoMuted ? 0.0 : videoVolume;
+    final snapped = ((base + delta) * 20).round() / 20.0;
+    await setVideoVolume(snapped.clamp(0.0, 1.0).toDouble(), persist: true);
+  }
+
+  Future<void> toggleVideoMute() async {
+    if (videoMuted || videoVolume <= 0.001) {
+      videoMuted = false;
+      if (videoVolume <= 0.01) {
+        videoVolume = 0.5;
+      }
+    } else {
+      videoMuted = true;
+    }
+    unawaited(videoPlayer.setVolume(effectiveVideoVolume * 100.0).catchError((_) {}));
+    notifyListeners();
   }
 
   void toggleVerticalDramaMode(bool vertical) {
@@ -3151,7 +3244,7 @@ class AppController extends ChangeNotifier {
     }
     try {
       final posMs = videoPlayer.state.position.inMilliseconds;
-      final vol = videoPlayer.state.volume;
+      final vol = effectiveVideoVolume * 100.0;
       await videoPlayer.pause();
       if (miniDramaWindowMode) {
         await toggleMiniDramaWindow();
@@ -3167,10 +3260,11 @@ class AppController extends ChangeNotifier {
         'episodeCount': eps.length,
         'episodeNames': eps.map((e) => e.name).toList(),
         'isFavorited': detail != null && isFavorited(detail.sid),
-        'positionMs': posMs,
-        'rate': playbackSpeed,
+        'positionMs': isPlayingLive ? 0 : posMs,
+        'rate': effectiveVideoRate,
         'volume': vol,
         'isVertical': verticalDramaMode,
+        'isLive': isPlayingLive,
       });
       floatingVideoActive = true;
       // Return main window immediately to full-size browsing so user can search/browse while watching!

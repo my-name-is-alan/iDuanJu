@@ -1,6 +1,7 @@
 import XCTest
 import AVFoundation
 import AVKit
+import MediaPlayer
 @testable import STV
 
 @MainActor final class PlayerTransportTests: XCTestCase {
@@ -28,6 +29,30 @@ import AVKit
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTFail("episode \(index) never became ready")
+    }
+
+    func testAVPlayerTeardownAfterLocalPlayback() async throws {
+        guard let media = Bundle(for: PlayerTransportTests.self).url(
+            forResource: "player_landscape", withExtension: "mp4", subdirectory: "Fixtures"
+        ) else { throw XCTSkip("Local player fixture is not in the test bundle") }
+        let id = "avplayer-teardown-" + UUID().uuidString
+        let series = HGSeries(source: .telegram, seriesId: id, title: "AVPlayer teardown", cover: "")
+        let co = PlaybackCoordinator(series: series, resolve: { _ in .file(media) })
+        defer { co.teardown() }
+        co.detail = HGSeriesDetail(source: .telegram, seriesId: id, title: "AVPlayer teardown", author: nil, actors: [], onlineTime: 0, totalEps: 1,
+            episodes: [HGEpisode(ep: 1, vid: "local", duration: 60, title: "fixture")])
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        co.start()
+        co.select(0)
+        try await ready(co, 0)
+        XCTAssertNotNil(co.av.player.currentItem)
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "AVPlayer teardown")
+        try await Task.sleep(for: .milliseconds(250))
+
+        co.teardown()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNil(co.av.player.currentItem, "leaving the player must release the current AVPlayerItem")
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo, "leaving the player must clear Now Playing metadata")
     }
 
     func testTeardownIsIdempotentButAllowsANewPlaybackLifecycle() async throws {
@@ -352,6 +377,61 @@ import AVKit
         XCTAssertEqual(FeedDriftMath.offset(feedY: 1052, index: 1, page: 852, active: true), -200)
         XCTAssertEqual(FeedDriftMath.offset(feedY: 0, index: 5, page: 852, active: true), 852)
     }
+
+    func testHasFirstFrameStaysFalseUntilRenderedEvenAfterDurationAndDimensionsArrive() async throws {
+        let e = TestPlayerEngine()
+        e.duration = 3600
+        e.presentationSize = CGSize(width: 1280, height: 720)
+        e.isWaiting = true
+        e.renderedFrame = false
+        let co = coordinator(e)
+        defer { co.teardown() }
+
+        co.select(0)
+        try await ready(co, 0)
+        try await Task.sleep(for: .milliseconds(400))
+        // Playlist duration & dimensions already arrived, but engine is still waiting before frame 0 renders.
+        XCTAssertEqual(co.duration, 3600, accuracy: 0.1)
+        XCTAssertFalse(co.hasFirstFrame, "must not dismiss loading state just because duration/dimensions arrived")
+        XCTAssertTrue(co.waitingForMedia)
+
+        // Even if engine transiently reports not waiting before any frame renders or clock advances, stay loading.
+        e.isWaiting = false
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertFalse(co.hasFirstFrame)
+
+        // Once the first frame actually renders / playback starts, hasFirstFrame flips true.
+        e.renderedFrame = true
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(co.hasFirstFrame)
+        XCTAssertFalse(co.waitingForMedia)
+    }
+
+    func testLiveChannelIgnoresSavedPlaybackRateAndKeepsRateAtOne() async throws {
+        let oldRate = UserDefaults.standard.object(forKey: "stv.player.rate")
+        defer { UserDefaults.standard.set(oldRate, forKey: "stv.player.rate") }
+        UserDefaults.standard.set(2.0, forKey: "stv.player.rate")
+
+        let e = TestPlayerEngine(); e.duration = 0
+        let co = coordinator(e); defer { co.teardown() }
+        co.detail?.isLive = true
+
+        XCTAssertEqual(co.playbackRate, 2.0, accuracy: 0.001, "saved VOD playback rate preference should be preserved")
+        XCTAssertEqual(co.effectiveRate, 1.0, accuracy: 0.001, "live channel effective rate must stay 1.0x")
+
+        co.select(0); try await ready(co, 0)
+        XCTAssertEqual(e.lastPlayedRate ?? -1, 1.0, accuracy: 0.001, "live channel must start at 1.0x even when saved rate is 2.0x")
+
+        co.applyRate(1.75)
+        XCTAssertEqual(e.rateCalls.last ?? -1, 1.0, accuracy: 0.001, "applying rate during live playback must clamp engine rate to 1.0x")
+        XCTAssertEqual(co.playbackRate, 2.0, accuracy: 0.001, "live playback must not clobber saved VOD speed")
+
+        // Leaving live mode (e.g. replay or VOD) restores effectiveRate to saved VOD speed.
+        co.detail?.isLive = false
+        XCTAssertEqual(co.effectiveRate, 2.0, accuracy: 0.001)
+        co.applyRate(1.5)
+        XCTAssertEqual(e.rateCalls.last ?? -1, 1.5, accuracy: 0.001)
+    }
 }
 
 @MainActor private final class TestPlayerEngine: PlayerEngine {
@@ -364,6 +444,8 @@ import AVKit
     var duration: Double = 60
     var bufferedUntil: Double = 60
     var presentationSize: CGSize = .init(width:640,height:360)
+    var renderedFrame = true
+    var hasRenderedFrame: Bool { renderedFrame && !isWaiting && !isPaused && presentationSize.width > 0 }
     var isWaiting = false
     var isPaused = true
     var muted = false
@@ -396,6 +478,8 @@ import AVKit
     var activeSeeks = 0
     var maxConcurrentSeeks = 0
     var seekTargets: [Double] = []
+    var lastPlayedRate: Double?
+    var rateCalls: [Double] = []
     func supports(_ src: PlaybackCoordinator.Source) -> Bool { true }
     func load(_ src: PlaybackCoordinator.Source, stream: HGStream?, start: Double?, title: String) async throws {
         try await Task.sleep(for:loadDelay); isPaused = true
@@ -405,9 +489,9 @@ import AVKit
         if failLoad { throw URLError(.cannotOpenFile) }
         if replacePiPOnLoad { pipLayer = AVPlayerLayer() }
     }
-    func play(rate: Double) { isPaused = false }
+    func play(rate: Double) { isPaused = false; lastPlayedRate = rate }
     func pause() { isPaused = true; if notifyInternalPause { onPlaybackRequested?(false) } }
-    func setRate(_ rate: Double) {}
+    func setRate(_ rate: Double) { rateCalls.append(rate) }
     func seek(to seconds: Double) async {
         activeSeeks += 1
         maxConcurrentSeeks = max(maxConcurrentSeeks, activeSeeks)

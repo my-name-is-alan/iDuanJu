@@ -44,9 +44,6 @@ import app.iduanju.core.novel.NovelSource
 import app.iduanju.ui.components.*
 import app.iduanju.ui.theme.IdjColors
 import app.iduanju.ui.theme.LocalIdjColors
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Locale
@@ -58,8 +55,34 @@ private val themeNames=listOf("白色","米黄","护眼绿","夜间")
 private val turns=listOf("curl" to "仿真","slide" to "滑动","cover" to "覆盖","none" to "无动画","scroll" to "上下滚动")
 private val fontNames=listOf("system" to "系统字体","songti" to "宋体","kaiti" to "楷体","yuanti" to "圆体","wenkai" to "霞鹜文楷","sourceserif" to "思源宋体","sourcesans" to "思源黑体")
 
+/** 刘海屏字段 `layoutInDisplayCutoutMode` 是 API 27 才有的：字段读写集中在带 SuppressLint 的函数里，外层先做版本判断。 */
+private fun readCutoutMode(w: android.view.Window?): Int? {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O_MR1) return null
+    return cutoutModeOf(w)
+}
+
+@android.annotation.SuppressLint("NewApi") // 仅在 SDK_INT >= O_MR1 分支调用，见 readCutoutMode
+private fun cutoutModeOf(w: android.view.Window?): Int? = w?.attributes?.layoutInDisplayCutoutMode
+
+private fun applyCutoutShortEdges(w: android.view.Window) {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O_MR1) return
+    writeCutoutMode(w, android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES)
+}
+
+private fun restoreCutoutMode(w: android.view.Window, oldCutout: Int?) {
+    if (oldCutout == null || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O_MR1) return
+    writeCutoutMode(w, oldCutout)
+}
+
+@android.annotation.SuppressLint("NewApi") // 仅在 SDK_INT >= O_MR1 分支调用，见 applyCutoutShortEdges / restoreCutoutMode
+private fun writeCutoutMode(w: android.view.Window, mode: Int) {
+    w.attributes = w.attributes.apply { layoutInDisplayCutoutMode = mode }
+}
+
+
 /** Native peer of current iOS NovelReader. Reader canvas and menus are overlaid, never stacked. */
 @OptIn(ExperimentalLayoutApi::class)
+
 @Composable
 internal fun NovelReaderScreen(
     bookKey:String,bookTitle:String,author:String,cover:String,sourceName:String,
@@ -142,11 +165,10 @@ internal fun NovelReaderScreen(
     DisposableEffect(activity,view){
         val w=activity?.window;val old=w?.attributes?.screenBrightness;val oldNav=w?.navigationBarColor
         // layoutInDisplayCutoutMode 字段是 API 27 才有的，更低版本读写会 NoSuchFieldError，整段跳过
-        val hasCutoutField=android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.O_MR1
-        val oldCutout=if(hasCutoutField)w?.attributes?.layoutInDisplayCutoutMode else null
-        if(w!=null){WindowCompat.setDecorFitsSystemWindows(w,false);if(hasCutoutField)w.attributes=w.attributes.apply{layoutInDisplayCutoutMode=android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES}}
+        val oldCutout=readCutoutMode(w)
+        if(w!=null){WindowCompat.setDecorFitsSystemWindows(w,false);applyCutoutShortEdges(w)}
         onDispose{
-            w?.let{WindowCompat.getInsetsController(it,view).show(WindowInsetsCompat.Type.statusBars());if(old!=null){it.attributes=it.attributes.apply{screenBrightness=old}};if(oldNav!=null)it.navigationBarColor=oldNav;if(hasCutoutField&&oldCutout!=null)it.attributes=it.attributes.apply{layoutInDisplayCutoutMode=oldCutout}}
+            w?.let{WindowCompat.getInsetsController(it,view).show(WindowInsetsCompat.Type.statusBars());if(old!=null){it.attributes=it.attributes.apply{screenBrightness=old}};if(oldNav!=null)it.navigationBarColor=oldNav;restoreCutoutMode(it,oldCutout)}
             prefs.edit().putLong("reader.time.$bookKey",elapsedBefore+android.os.SystemClock.elapsedRealtime()-readStart).apply()
         }
     }
@@ -186,15 +208,15 @@ internal fun NovelReaderScreen(
         Modifier.fillMaxSize()
     }
     val colors=readerColors(settings.theme)
-    val backdrop=rememberLayerBackdrop{drawRect(bg);drawContent()}
-    val canGlass=android.os.Build.VERSION.SDK_INT>=31
+    val backdrop=rememberGlassBackdrop(bg)
+    val canGlass=android.os.Build.VERSION.SDK_INT>=33
     val menuState=remember(bookKey){MutableTransitionState(false)}
     menuState.targetState=menu
     Box(Modifier.fillMaxSize().background(bg).testTag("novel.reader"), contentAlignment = Alignment.TopCenter) {
         // Capture safe geometry once. System-bar visibility must not reflow or translate text.
         val contentPadding=with(density){PaddingValues(top=stableTop.toDp(),bottom=stableBottom.toDp())}
         // The page is recorded for the glass bars only while they are on screen, so page turns never pay for it.
-        Box(Modifier.fillMaxSize().then(if(canGlass&&(menu||menuState.currentState))Modifier.layerBackdrop(backdrop) else Modifier),contentAlignment=Alignment.TopCenter){
+        Box(Modifier.fillMaxSize().then(if(canGlass&&(menu||menuState.currentState))Modifier.glassBackdropSource(backdrop) else Modifier),contentAlignment=Alignment.TopCenter){
         if(settings.turn!="scroll" && !hasImages)AndroidView(factory={NovelPageView(it).also{v->pageView=v}},modifier=readerModifier.padding(contentPadding).testTag("novel.page").semantics{contentDescription=chapters.getOrNull(chapterIndex)?.title.orEmpty()+"\n"+body},update={v->
             v.onMenu={toggleMenu()};v.enabledTurns=!busy
             v.onEdge={d->val next=chapterIndex+d;if(next in chapters.indices){endChapter=if(d<0)next else -1;onChapter(next)}}
@@ -392,7 +414,7 @@ internal fun NovelReaderScreen(
 
 /** The reader's floating surface: the shared glass, washed with the paper's panel colour so text on it stays readable. */
 @Composable
-private fun Modifier.paperGlass(shape:CornerBasedShape,backdrop:Backdrop?,colors:IdjColors,shadow:Dp=10.dp)=glassSurface(shape,backdrop=backdrop,dark=colors.dark,base=colors.surface,shadowRadius=shadow,activeOverlay=colors.surface.copy(alpha=.84f),fallbackAlpha=2f)
+private fun Modifier.paperGlass(shape:CornerBasedShape,backdrop:GlassBackdropState?,colors:IdjColors,shadow:Dp=10.dp)=glassSurface(shape,backdrop=backdrop,dark=colors.dark,base=colors.surface,shadowRadius=shadow,activeOverlay=colors.surface.copy(alpha=.84f),fallbackAlpha=2f)
 
 /** Pill track/label thumb matching existing iOS PillSlider, with accessible adjustable semantics. [onDone] runs when a drag or tap ends. */
 @Composable
