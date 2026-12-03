@@ -39,7 +39,6 @@
 
   const showOutcome = (entry, outcome) => {
     entry.state.result = outcome;
-    Toast.show(outcome.message);
     if (isInFront(entry)) Router.refresh();
   };
 
@@ -134,8 +133,8 @@
     title: preset.title,
     subtitle: preset.subtitle,
     onActivate: () => {
-      entry.state.result = { message: preset.hint, isError: false };
-      Toast.show(Sync.applyPreset(preset.id));
+      entry.state.result = { message: Sync.applyPreset(preset.id), isError: false };
+      if (isInFront(entry)) Router.refresh();
     }
   });
 
@@ -166,7 +165,7 @@
       key: 'sync:auto',
       iconName: 'sync',
       title: '自动多端同步',
-      subtitle: '启动与切到后台时自动双向合并进度和插件',
+      subtitle: '启动与切到后台时自动双向合并观看进度与收藏',
       trailing: toggleSwitch(isAutoSync),
       onActivate: () => Sync.saveConfig({ isAutoSync: !isAutoSync })
     });
@@ -180,7 +179,6 @@
     confirmLabel: '清除配置',
     onConfirm: () => {
       entry.state.result = { message: CLEARED_MESSAGE, isError: false };
-      Toast.show(CLEARED_MESSAGE);
       Sync.clearConfig();
     }
   });
@@ -190,14 +188,17 @@
     rows: [listRow({ key: 'sync:clear', iconName: 'delete', title: '清除 WebDAV 配置', isDanger: true, onActivate: () => confirmClear(entry) })]
   });
 
-  const demoGroup = () => settingsGroup({
+  const demoGroup = (entry) => settingsGroup({
     title: '演示',
     rows: [listRow({
       key: 'sync:demo:peer',
       iconName: 'history',
       title: '模拟 iPhone 观看新进度',
       subtitle: '演示工具：在云端写入一条手机上的新进度，再点「立即双向同步」',
-      onActivate: () => Toast.show(Sync.simulatePeerActivity())
+      onActivate: () => {
+        entry.state.result = { message: Sync.simulatePeerActivity(), isError: false };
+        if (isInFront(entry)) Router.refresh();
+      }
     })]
   });
 
@@ -211,7 +212,7 @@
         footer: FOOTNOTE
       }),
       Sync.isConfigured() ? manageGroup(entry) : null,
-      demoGroup()
+      demoGroup(entry)
     ]);
   };
 

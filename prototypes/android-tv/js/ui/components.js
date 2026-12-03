@@ -164,6 +164,6 @@ const shouldResumeAt = (progress, episode) => Boolean(progress) && progress.epis
 /** 页面间跳转的统一入口。 */
 const Actions = {
   openDetail: (showId) => Router.push('detail', { showId }),
-  play: (showId, episode) => Router.push('player', { showId, episode }),
+  play: (showId, episode, lineId) => Router.push('player', { showId, episode, lineId }),
   resume: (showId) => Router.push('player', { showId, episode: resumeTarget(Catalog.showById(showId)).episode })
 };

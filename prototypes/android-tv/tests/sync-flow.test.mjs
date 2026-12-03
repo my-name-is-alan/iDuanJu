@@ -39,8 +39,12 @@ const pressUntil = async (key, predicate, label) => {
 };
 
 const toastText = () => page.evaluate("document.querySelector('.toast').textContent");
+// 同步页的操作结果就地显示在结果横幅（.sync-note），不再弹 Toast；播放器内的 Toast 仍然保留
+const noteText = () => page.evaluate("document.querySelector('.sync-note')?.textContent ?? ''");
 const waitToast = (pattern, label) =>
   page.waitFor(`/${pattern}/.test(document.querySelector('.toast').textContent)`, { timeoutMs: SYNC_TIMEOUT_MS, label });
+const waitNote = (pattern, label) =>
+  page.waitFor(`/${pattern}/.test(document.querySelector('.sync-note')?.textContent ?? '')`, { timeoutMs: SYNC_TIMEOUT_MS, label });
 const hasFocusable = (key) => page.evaluate(`[...document.querySelectorAll('[data-focus]')].some((el) => el.dataset.focus === ${JSON.stringify(key)})`);
 const assertSingleFocus = async () =>
   assert.equal(await page.evaluate("document.querySelectorAll('.is-focused').length"), 1, '任何时刻都应恰好有一个焦点元素');
@@ -57,7 +61,7 @@ test('从「我的」进入 WebDAV 多端同步，状态为未配置', async () 
 
 test('快捷填充地址，用物理键盘填账号、用屏幕键盘填密码', async () => {
   await page.press('Enter');
-  assert.match(await toastText(), /坚果云/);
+  assert.match(await noteText(), /坚果云/);
   await navigateTo(page, 'sync:field:username');
   await page.press('Enter');
   for (const char of USERNAME) await page.press(char);
@@ -81,10 +85,10 @@ test('快捷填充地址，用物理键盘填账号、用屏幕键盘填密码',
 test('测试并保存，再立即双向同步，拉到 iPhone 的进度', async () => {
   await navigateTo(page, 'sync:test');
   await page.press('Enter');
-  await waitToast('WebDAV 连接正常', '测试连接结果');
+  await waitNote('WebDAV 连接正常', '测试连接结果');
   await navigateTo(page, 'sync:now');
   await page.press('Enter');
-  await waitToast('双向合并完成', '双向同步结果');
+  await waitNote('双向合并完成', '双向同步结果');
   const progress = await page.evaluate(`Store.getProgress('${PEER_SHOW_ID}')`);
   assert.equal(progress.device, 'iPhone');
   assert.equal(progress.episode, PEER_EPISODE);
@@ -111,7 +115,7 @@ test('返回同步页焦点恢复到那条合并记录，进度改由电视记�
 test('仅上传后，云端拿到电视的最新进度', async () => {
   await navigateTo(page, 'sync:push');
   await page.press('Enter');
-  await waitToast('已上传到云端', '上传结果');
+  await waitNote('已上传到云端', '上传结果');
   const cloud = await page.evaluate(`Store.getCloudFile().history['${PEER_SHOW_ID}']`);
   assert.equal(cloud.device, '这台电视');
 });

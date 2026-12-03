@@ -98,8 +98,9 @@
   --space-lg: 1.75rem;
   --space-xl: 2.5rem;
   --space-xxl: 3.5rem;
-  --safe-x: 4rem;
-  --safe-y: 2.75rem;
+  /* 电视 5% overscan 安全区：1920×1080 下左右 96px、上下 54px */
+  --safe-x: 12rem;
+  --safe-y: 6.75rem;
   --rail-left: 2.25rem;
   --rail-width: 7.5rem;
   --content-left: 12rem;

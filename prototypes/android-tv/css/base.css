@@ -75,12 +75,12 @@ ul {
 /* 每个页面铺满舞台；一级页面给侧栏让出左侧空间 */
 .screen {
   position: absolute;
-  inset: 0;
+  /* 可视区域直接内缩到 5% 安全区：底部内容不会被电视物理边缘贴死或腰斩 */
+  inset: var(--safe-y) var(--safe-x);
   isolation: isolate;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
-  padding: var(--safe-y) var(--safe-x) var(--space-xxl);
 }
 
 .screen::-webkit-scrollbar {
@@ -184,7 +184,7 @@ ul {
   display: flex;
   flex-direction: column;
   left: var(--rail-left);
-  bottom: var(--space-md);
+  bottom: var(--safe-y);
   width: var(--rail-width);
   font-size: var(--text-small);
   line-height: 1.5;

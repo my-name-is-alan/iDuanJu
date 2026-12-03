@@ -22,7 +22,15 @@
 }
 
 .btn.is-primary {
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-accent-strong-line);
+  color: var(--color-accent);
+}
+
+/* 聚焦时才用实心荧光绿：未聚焦的高饱和实心按钮在 3 米外比白底焦点更抢眼 */
+.btn.is-primary.is-focused {
   background: var(--gradient-play);
+  border-color: transparent;
   color: var(--color-on-accent);
 }
 
@@ -163,6 +171,11 @@
   background: var(--color-text);
   color: var(--color-bg);
   transform: scale(var(--focus-scale));
+}
+
+/* 聚焦的白底胶囊与选中的 accent 波浪线会穿模，聚焦时隐藏波浪线 */
+.top-tab.is-focused::after {
+  display: none;
 }
 
 /* ---------- 区块标题（原版 19sp ExtraBold） ---------- */
