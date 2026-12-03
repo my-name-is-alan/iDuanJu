@@ -141,10 +141,12 @@ internal fun NovelReaderScreen(
     fun selectPanel(id:String){menu=true;tab=if(tab==id||(id=="font"&&tab in listOf("fonts","turn")))"" else id}
     DisposableEffect(activity,view){
         val w=activity?.window;val old=w?.attributes?.screenBrightness;val oldNav=w?.navigationBarColor
-        val oldCutout=w?.attributes?.layoutInDisplayCutoutMode
-        if(w!=null){WindowCompat.setDecorFitsSystemWindows(w,false);w.attributes=w.attributes.apply{layoutInDisplayCutoutMode=android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES}}
+        // layoutInDisplayCutoutMode 字段是 API 27 才有的，更低版本读写会 NoSuchFieldError，整段跳过
+        val hasCutoutField=android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.O_MR1
+        val oldCutout=if(hasCutoutField)w?.attributes?.layoutInDisplayCutoutMode else null
+        if(w!=null){WindowCompat.setDecorFitsSystemWindows(w,false);if(hasCutoutField)w.attributes=w.attributes.apply{layoutInDisplayCutoutMode=android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES}}
         onDispose{
-            w?.let{WindowCompat.getInsetsController(it,view).show(WindowInsetsCompat.Type.statusBars());if(old!=null){it.attributes=it.attributes.apply{screenBrightness=old}};if(oldNav!=null)it.navigationBarColor=oldNav;if(oldCutout!=null)it.attributes=it.attributes.apply{layoutInDisplayCutoutMode=oldCutout}}
+            w?.let{WindowCompat.getInsetsController(it,view).show(WindowInsetsCompat.Type.statusBars());if(old!=null){it.attributes=it.attributes.apply{screenBrightness=old}};if(oldNav!=null)it.navigationBarColor=oldNav;if(hasCutoutField&&oldCutout!=null)it.attributes=it.attributes.apply{layoutInDisplayCutoutMode=oldCutout}}
             prefs.edit().putLong("reader.time.$bookKey",elapsedBefore+android.os.SystemClock.elapsedRealtime()-readStart).apply()
         }
     }
@@ -225,7 +227,9 @@ internal fun NovelReaderScreen(
                                             val identity = Triple(seg.text, settings, fontRevision)
                                             if (t.tag != identity) {
                                                 t.tag = identity; t.text = ReaderText.content(seg.text, segTitle, settings, context.resources.displayMetrics.scaledDensity)
-                                                t.textSize = settings.font; t.typeface = ReaderText.typeface(context, settings.fontID); t.setTextColor(pal.ink); t.includeFontPadding = false; t.justificationMode = android.text.Layout.JUSTIFICATION_MODE_INTER_WORD
+                                                t.textSize = settings.font; t.typeface = ReaderText.typeface(context, settings.fontID); t.setTextColor(pal.ink); t.includeFontPadding = false
+                                                // TextView#setJustificationMode 是 API 26 才有的，低版本保持默认左对齐
+                                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) t.justificationMode = android.text.Layout.JUSTIFICATION_MODE_INTER_WORD
                                                 t.setLineSpacing(settings.font * context.resources.displayMetrics.scaledDensity * (.25f + .75f * settings.spacing), 1f)
                                             }
                                             if (segIdx == 0 && restoreScroll && i == scrollTarget?.first && i in texts) t.doOnLayout {

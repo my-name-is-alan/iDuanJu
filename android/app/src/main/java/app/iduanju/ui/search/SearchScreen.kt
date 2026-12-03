@@ -1,5 +1,6 @@
 package app.iduanju.ui.search
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
@@ -83,6 +84,8 @@ import kotlinx.coroutines.withContext
 private object AndroidPinyinMatcher {
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
     private val transliterator by lazy {
+        // ICU Transliterator 需要 API 29；低版本返回 null，由 tokens() 回落到原文字符串匹配
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@lazy null
         runCatching { android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII") }.getOrNull()
     }
 

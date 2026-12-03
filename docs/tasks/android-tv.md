@@ -202,3 +202,56 @@ class HomeFeedState : ViewModel() {
 - 片源管理在夹具环境（无插件）下分组列表为空，只剩「添加片源」与「播放设置」；按类型分组与全开 / 全停逻辑已实现，但只在装有插件时可见。
 
 实际文件清单见最终报告 §5。
+
+## 12. 最低版本降到 Android 5.0（minSdk 26 → 21）
+
+起因：老电视盒子多为 Android 5.x，此前 `minSdk = 26`（Android 8.0）装不上。先在临时 worktree 把 `minSdk` 改成 21 实测：全部第三方库与原生库（QuickJS、FFmpeg，均含 `armeabi-v7a`）声明 minSdk ≤ 21，manifest merger 通过；真正的障碍是 Chaquopy 16.1 要求 minSdk 24、Compose 1.9 / lifecycle 2.9 的 AAR 元数据要求 AGP ≥ 8.6.0、lint NewApi 163 处，以及 `:core` 里 lint 扫不到的高版本 JDK API。
+
+### 12.1 工具链
+
+- AGP 保持 8.7.3：先试过 8.5.2（Chaquopy 15 官方支持上限）被 Compose 1.9.4 / lifecycle 2.9.4 的 AAR 元数据拒绝（要求 ≥ 8.6.0），8.6.1 能配置但 `lintVitalRelease` 对工程自带的 `org.json` 报 `DuplicatePlatformClasses` 让 release 构建失败（基线 8.7.3 的 `lintVitalRelease` 通过），于是回到 8.7.3；Chaquopy 15.0.1 在 8.7.3 上实测配置与 pip 安装正常。
+- Chaquopy 16.1.0 → 15.0.1（最后一个 minSdk 21 的版本，官方标称支持到 AGP 8.5，实测 8.7.3 可用）；内嵌 Python 3.11 → 3.8：Chaquopy 仓库里 3.9+ 的 lxml / pycryptodome wheel 都是 `android_24` 标签，minSdk 21 的构建会退回 PyPI 源码包（实测 pip 下载 `lxml-6.2.1.tar.gz` 后无法完成），3.8 才有 `android_21` 的 lxml 4.6.3 / pycryptodome 3.9.4，因此这两个包在 `pip` 里锁定版本（否则 pip 会选 PyPI 上更新的源码包去编译）；`pyquery==1.4.3` 同理锁定（2.x 依赖的 `cssselect>=1.5` 只有 PyPI 源码包）。`shared/tvbox/py` 的脚本没有用到 3.9+ 语法。pip 另加 `--timeout 120 --retries 10`（Chaquo 仓库与 PyPI 在慢网络下常超时）。
+- `isCoreLibraryDesugaringEnabled = true` + `desugar_jdk_libs_nio:2.1.5`：覆盖 `java.nio.file`、`java.time`、`String.codePoints`、集合默认方法（`forEach` / `computeIfAbsent` / `removeIf` 等）。
+- `gradle.properties`：`android.suppressUnsupportedCompileSdk=35`。
+
+### 12.2 低版本回落（API ≥ 目标版本时行为不变）
+
+| 能力 | 引入版本 | 低版本回落 |
+| --- | --- | --- |
+| 画中画（`PlayerPip` / `PlayerScreen`） | 24 / 26 | 视为未进入 / 不支持，提示「当前设备不支持画中画」 |
+| 宽色域窗口（`Window.setColorMode`） | 26 | 跳过 |
+| 通知渠道、`Notification.Builder(ctx, channel)`、`Action.Builder(Icon)` | 26 / 26 / 23 | 无参 Builder + int 图标 Action，不建渠道 |
+| `StaticLayout.Builder`、两端对齐（小说阅读器） | 23 / 26 | API 1 旧构造函数；23–25 不两端对齐 |
+| `KeyGenParameterSpec`（WebDAV 应用密码加密） | 23 | 走原有 `KEY_PASS_FALLBACK` 明文 Base64 分支 |
+| `PixelCopy`（debug QA 截图） | 26 | 跳过截屏 |
+| ICU 简繁 / 拼音（`TVBoxStore` / `SearchScreen`） | 29 | 不转换，原样匹配 |
+| `WebResourceError#getDescription` | 23 | 固定文案「加载失败」 |
+| `layoutInDisplayCutoutMode` 字段 / 主题属性 | 27 | 字段读写整段跳过；`Base.Theme.Idj.Tv` + `values-v27` 同名样式补刘海项 |
+| 泛型 `getSystemService(Class)`（4 处） | 23 | 改字符串版本（`ACTIVITY_SERVICE` / `CLIPBOARD_SERVICE` / `WINDOW_SERVICE`） |
+
+`:core`（JVM 模块，lint 不扫）：`java.util.Base64` → 自研 `Base64Codec`（15 个文件，`Base64CodecTest` 12 条与 JDK 差分）；`HongguoClient.detail` 的 4 处 `CompletableFuture.supplyAsync` → `ExecutorService.submit(Callable)` + `Future.get(timeout)`；`ScriptSpiders` 的 `newKeySet()` → `Collections.newSetFromMap`。
+
+### 12.3 lint
+
+- AGP 8.7.3 的 lint 全量会崩（Compose 的 `FrequentlyChangingValueDetector` / `RememberInCompositionDetector` 与 Kotlin Analysis API 不兼容，工程里已有同类 `disable`），要用 `checkOnly += setOf("NewApi", "InlinedApi")` 只跑这两项。开 desugaring 之前 lint 把 Kotlin 内联的 `forEach {}` 误报 118 条（API 24 的 `Iterable#forEach`；字节码核对 `app` + `core` 的 3578 个 class 中没有任何 `java/util/function/Consumer` 引用）；开启 core library desugaring 后 lint 不再报，只剩 2 条 `InlinedApi` 警告（编译期常量内联，均在版本判断之后），NewApi 0 错误。
+- `lintVitalRelease`：minSdk 26 时通过，minSdk 21 起对工程自带的 `org.json` 报 `DuplicatePlatformClasses`（APK 内的类优先于平台，运行时无影响；AGP 8.6.1 连 minSdk 26 都报）。连同两条 `InlinedApi` 警告一起记入 `app/lint-baseline.xml`，`lint { baseline = file("lint-baseline.xml") }`；新增问题仍会报出。
+- lint 不等于安全：`getSystemService(Class)` 4 处 lint 没报，Android 5 上进播放页即 `NoSuchMethodError`。补了一个 dex 审计脚本 `docs/tasks/android-tv-api-audit.py`（对照 `platforms/android-21/android.jar` 检查 `app.iduanju.*` 类里的 `android.*` 方法 / 字段 / 类型引用，androidx 等库内部的版本判断不在范围内），最终只剩上表中已受保护的引用。
+
+### 12.4 验证（API 21 ARM64 模拟器 `tv21`，Android 5.0.2）
+
+- 安装 40 MB debug APK 成功；`MainActivity` 与 `TvActivity` 启动无崩溃。
+- 走查：侧栏（左进落当前 Tab、上下不越界、右回内容区）、首页 Hero 与货架、找剧（纵向换行、Top 3 横向、行尾不跳行、向左进侧栏）、详情（主按钮 / 收藏左右、选集网格上下换行、行尾不跳行）、播放（选集进入、控件 5 秒自动隐藏、隐藏时右键 +10s、上键唤出、OK 暂停 / 继续、进度条上左右拖动、媒体键快进 / 快退 / 播放暂停）、逐级返回（控件 → 详情同一集 → 找剧原卡片 → 侧栏）、搜索（屏幕键盘输入 → 完成 → 实时结果；系统输入法在模拟器上同样不弹出）、我的、两个空状态子页、WebDAV 同步页入口。
+- 夹具视频：原 `player_landscape.mp4` 是 H.264 High Profile，API 21 模拟器的 `OMX.google.h264.decoder` 直接「Decoder failed」→ ExoPlayer `ERROR_CODE_TIMEOUT`；debug 源集新增 Baseline Profile 的 `player_landscape_baseline.mp4`，由 `TvFixture.install()` 通过 `PlayerFixture.videoAsset` 切换（手机端夹具不变）。
+  - 夹具视频去掉音轨：带音轨时 API 21 模拟器的 `AudioTrack` 播放头不推进，ExoPlayer 以音频为时钟整段停在 0:00（`DecoderProbe` 对照：SurfaceView / TextureView 首帧都正常，问题只在音频时钟）；去掉音轨后走系统时钟，播放时间正常推进。真机有音频输出不受影响。
+- 插桩（`-Pandroid.testInstrumentationRunnerArguments.class=…TvMainPathTest,…TvSyncFlowTest`）：**2 / 2 通过**（API 21 模拟器，最终配置下复跑）。
+- `:core:test`：251 用例 / 249 通过 / 2 条预存失败（`PluginHostTest.loginUrlCookieShareAndSessionPersistence`、`manifestAndBundle`，与基线一致）。
+- `assembleDebug`、`assembleRelease -Pidj.python=true`、`lintVitalRelease` 通过；lint（只跑 `NewApi` / `InlinedApi`）NewApi 0 错误。
+- 截图（`docs/tasks/android-tv-screens/api21-*.jpg`）：home / discover / detail / player / search / screenkey / mine / sync。
+
+### 12.5 已知问题
+
+- **带 Python 的 release 包**：`assembleRelease -Pidj.python=true` 通过（两个 ABI 的 pip 安装、`lintVitalRelease`、打包）。本机到 PyPI 只有 ~7 KB/s，首轮 pip 反复超时，期间发现并修正了三个问题：Chaquopy 的 pip 以 PyPI 为主索引时会选到 lxml / pycryptodome 更新版本的源码包（锁定版本并把 Chaquo 仓库设为主索引）、Python 3.11 没有 `android_21` wheel（改 3.8）、pyquery 2.x 的 `cssselect>=1.5` 只有源码包（锁定 1.4.3）。Chaquopy 15.0.1 在 AGP 8.7.3 上官方未测试。
+- 内嵌 Python 从 3.11 降到 3.8、lxml 4.6.3 / pycryptodome 3.9.4 / pyquery 1.4.3 都是 2020–2021 年的版本：这是 minSdk 21 下 Chaquopy 仓库的现状；需要新版本的 Python 生态就得接受带 Python 的包最低 Android 7.0（Chaquopy 16.1+）。
+- 模拟器（API 21 ARM64，`swiftshader_indirect`）的 `OMX.google.h264.decoder` 不支持 High Profile；每次释放播放器后 `mediaserver` 会占满一个核（老镜像与新版 emulator 的 OMX 兼容问题），需要重启模拟器才能恢复，不影响真机判断。
+- Android 5.0 首次安装 40 MB APK 时 `dex2oat` 很慢（空闲模拟器 8 秒，`mediaserver` 卡死时 8 分钟以上），真机表现需实测。
+- 「我的」页在有「继续观看」记录后，底部「数据备份与迁移」（WebDAV 入口）被挤出屏幕，遥控器无法滚到（焦点引擎不选被裁剪节点）；tv34 上同样会出现，属 M5 布局缺陷，本次未改。

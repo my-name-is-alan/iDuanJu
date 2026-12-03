@@ -1,11 +1,11 @@
 package app.iduanju.tv.support
 
+import android.util.Base64
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONObject
-import java.util.Base64
 
 /**
  * 测试进程内模拟的 WebDAV 服务器（开发说明 §6）：PROPFIND(Depth 0) / MKCOL / GET / PUT，
@@ -13,7 +13,7 @@ import java.util.Base64
  */
 class MockWebDav(username: String, password: String) {
     val server = MockWebServer()
-    private val auth = "Basic " + Base64.getEncoder().encodeToString("$username:$password".toByteArray())
+    private val auth = "Basic " + Base64.encodeToString("$username:$password".toByteArray(), Base64.NO_WRAP)
     private val files = HashMap<String, ByteArray>()
     private val collections = HashSet<String>()
     val requests = ArrayList<String>()

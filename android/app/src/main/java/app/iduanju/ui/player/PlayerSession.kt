@@ -563,8 +563,9 @@ class PlayerSession internal constructor(
     }
 
     private suspend fun playFixture() {
-        val local = java.io.File(ctx.cacheDir, "ui-color-bars.mp4")
-        if (!local.exists()) withContext(Dispatchers.IO) { ctx.assets.open("player_landscape.mp4").use { input -> local.outputStream().use { input.copyTo(it) } } }
+        // 缓存文件名跟随资产名，换夹具视频后不会复用旧文件
+        val local = java.io.File(ctx.cacheDir, PlayerFixture.videoAsset)
+        if (!local.exists()) withContext(Dispatchers.IO) { ctx.assets.open(PlayerFixture.videoAsset).use { input -> local.outputStream().use { input.copyTo(it) } } }
         playable = Playable(local.absolutePath, null, "", false)
         // 电视端夹具从记录的位置续播（startedAt 由 load 按续播规则算出）
         val source = PlayerSources.create(ctx, playable!!)

@@ -22,6 +22,7 @@ object TvFixture {
     const val SOURCE_NAME = "本地样例"
     const val EPISODE_COUNT = 48
     private const val ALL_OPTION = "all"
+    private const val BASELINE_VIDEO_ASSET = "player_landscape_baseline.mp4"
 
     private val titles = listOf("样例短剧·壹", "样例短剧·贰", "样例短剧·叁", "样例短剧·肆", "样例短剧·伍", "样例短剧·陆", "样例短剧·柒", "样例短剧·捌")
     private val genres = listOf("都市", "悬疑", "古装", "都市", "悬疑", "都市", "古装", "悬疑")
@@ -62,6 +63,8 @@ object TvFixture {
     fun install() {
         TvSourceRepo.installFixtureLoader { listOf(FixtureSource()) }
         PlayerFixture.detailProvider = ::detail
+        // 电视端夹具用 Baseline Profile 的视频：Android 5/6 模拟器的软解（OMX.google.h264.decoder）不支持原片的 High Profile
+        PlayerFixture.videoAsset = BASELINE_VIDEO_ASSET
     }
 
     private class FixtureSource : TvSource(SOURCE_ID, SOURCE_NAME) {
