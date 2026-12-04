@@ -15,11 +15,11 @@ import coil.fetch.SourceResult
 import coil.request.Options
 import app.iduanju.IdjApp
 import app.iduanju.data.readCoverBytes
+import app.iduanju.core.plugin.PluginImageHttp
 import app.iduanju.core.plugin.PluginMedia
 import app.iduanju.core.util.NetGuard
 import okio.Buffer
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import java.util.concurrent.TimeUnit
 
 /** Coil fetcher for `idjimg://` plugin image refs (iOS PluginMedia.load): allow-list per hop, allowed headers only, no cookies, ≤30 MB, transforms. */
 class PluginImageFetcher(private val ref: String, private val options: Options) : Fetcher {
@@ -53,6 +53,7 @@ class PluginImageFetcher(private val ref: String, private val options: Options) 
         var bytes: ByteArray? = null
         for (hop in 0..5) {
             check(url)
+            val http = PluginImageHttp.clientForAuthorizedUrl(url)
             var next: String? = null
             var lastError: Exception? = null
             for (attempt in 0..2) {
@@ -129,10 +130,5 @@ class PluginImageFetcher(private val ref: String, private val options: Options) 
     class Factory : Fetcher.Factory<android.net.Uri> {
         override fun create(data: android.net.Uri, options: Options, imageLoader: ImageLoader): Fetcher? =
             if (data.scheme == "idjimg") PluginImageFetcher(data.toString(), options) else null
-    }
-
-    companion object {
-        private val http = okhttp3.OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).cookieJar(okhttp3.CookieJar.NO_COOKIES)
-            .callTimeout(20, TimeUnit.SECONDS).build()
     }
 }

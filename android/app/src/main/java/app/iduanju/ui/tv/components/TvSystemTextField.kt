@@ -75,7 +75,12 @@ private fun systemFieldModifier(session: TvTextEntrySession, host: TvOverlayHost
     DisposableEffect(layer) {
         hooks.isTextInputActive = true
         layer?.onKey = { event ->
-            (TvKeys.from(event) == TvKey.Back).also { if (it) session.isEditing = false }
+            val isBack = TvKeys.from(event) == TvKey.Back
+            if (isBack) {
+                session.shouldRestoreFieldFocus = true
+                session.isEditing = false
+            }
+            isBack
         }
         onDispose { layer?.onKey = null; hooks.isTextInputActive = false; keyboard?.hide() }
     }

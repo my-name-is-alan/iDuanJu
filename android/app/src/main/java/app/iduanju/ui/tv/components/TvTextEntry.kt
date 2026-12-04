@@ -66,6 +66,7 @@ data class TvTextEntrySpec(
 class TvTextEntrySession(val spec: TvTextEntrySpec, initial: String) {
     var value by mutableStateOf(initial)
     var isEditing by mutableStateOf(false)
+    internal var shouldRestoreFieldFocus by mutableStateOf(false)
     var isShifted by mutableStateOf(false)
     var isRevealing by mutableStateOf(false)
 }
@@ -183,9 +184,12 @@ private fun EntryFieldButton(session: TvTextEntrySession) {
     val shown = shownText(session)
     val registry = LocalTvRegistry.current
     val scope = LocalTvFocusScope.current
-    LaunchedEffect(session) {
-        withFrameNanos { }
-        if (registry.activeScope === scope) registry.requestFocus(TEXT_FIELD_KEY)
+    if (session.shouldRestoreFieldFocus) {
+        LaunchedEffect(session) {
+            withFrameNanos { }
+            session.shouldRestoreFieldFocus = false
+            if (registry.activeScope === scope) registry.requestFocus(TEXT_FIELD_KEY)
+        }
     }
     val focus = tvFocus(TEXT_FIELD_KEY, { session.isEditing = true; session.isRevealing = false }, shape = KeyShape)
     val background = if (focus.focused) c.text else Color.White.copy(alpha = 0.07f)

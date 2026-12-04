@@ -2,6 +2,9 @@ package app.iduanju.tv
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
@@ -87,6 +90,26 @@ class TvSyncFlowTest {
         step("返回同步页焦点恢复到那条合并记录，进度改由电视记录") { backRestoresFocus() }
         step("仅上传后，云端拿到电视的最新进度") { pushOnly() }
         step("开启自动同步后返回「我的」，状态同步更新") { enableAutoSync() }
+    }
+
+    @Test
+    fun textEntryKeepsDirectionalFocusAndRestoresFieldOnBack() {
+        enterSyncPage()
+        ui.navigateTo("sync:field:serverUrl")
+        ui.press(Key.DirectionCenter)
+        val field = ui.onNodeWithTag("text:field")
+        field.assertIsFocused()
+        ui.press(Key.DirectionCenter)
+        field.assert(hasSetTextAction())
+        ui.press(Key.DirectionDown)
+        val snippet = ui.focusedTag()
+        assertTrue("方向键应将焦点留在快捷片段，实际 $snippet", snippet?.startsWith("text:snippet:") == true)
+        field.assert(!hasSetTextAction())
+        ui.navigateTo("text:field")
+        ui.press(Key.DirectionCenter)
+        field.assert(hasSetTextAction())
+        ui.press(Key.Back)
+        field.assertIsFocused().assert(!hasSetTextAction())
     }
 
     private fun enterSyncPage() {
