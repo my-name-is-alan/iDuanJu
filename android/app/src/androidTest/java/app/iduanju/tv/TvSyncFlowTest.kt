@@ -2,6 +2,9 @@ package app.iduanju.tv
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.iduanju.IdjApp
@@ -104,7 +107,10 @@ class TvSyncFlowTest {
         sync.saveConfig()
         ui.navigateTo("sync:field:username")
         ui.press(Key.DirectionCenter)
-        typeWithKeyboard(USERNAME)
+        val field = ui.onNodeWithTag("text:field")
+        ui.press(Key.DirectionCenter)
+        field.performTextReplacement(USERNAME)
+        field.performImeAction()
         ui.navigateTo("sync:field:password")
         ui.press(Key.DirectionCenter)
         typeWithKeyboard(PASSWORD)
