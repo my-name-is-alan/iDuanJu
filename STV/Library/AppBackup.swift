@@ -352,17 +352,6 @@ enum AppBackup {
         await MainActor.run { LibraryStore.shared.flush() }
         await TVBoxStore.shared.flushForBackup()
 
-        let defaultsSnap: [String: Any] = await MainActor.run {
-            let all = UserDefaults.standard.dictionaryRepresentation()
-            var filtered: [String: Any] = [:]
-            for (k, v) in all where shouldBackupDefaultsKey(k) {
-                if PropertyListSerialization.propertyList(v, isValidFor: .binary) {
-                    filtered[k] = v
-                }
-            }
-            return filtered
-        }
-
         let appVer: String = await MainActor.run {
             let info = Bundle.main.infoDictionary
             let s = info?["CFBundleShortVersionString"] as? String ?? "1.6"
@@ -371,10 +360,14 @@ enum AppBackup {
         }
 
         let hgAuth = await HongguoWebAccount.shared.exportPortableAuth()
-        let portableSnap: PortableData = await MainActor.run {
+        let (portableSnap, defaultsSnap) = await MainActor.run {
             var snapshot = buildPortableSnapshot(hongguoAccount: hgAuth)
             snapshot.configTombstones = tombstones?.isEmpty == false ? tombstones : nil
-            return snapshot
+            // 先构建 portable，让 Store 初始化完成后再采集原生设置。
+            let defaults = UserDefaults.standard.dictionaryRepresentation().filter { key, value in
+                shouldBackupDefaultsKey(key) && PropertyListSerialization.propertyList(value, isValidFor: .binary)
+            }
+            return (snapshot, defaults)
         }
 
         return try await Task.detached(priority: .userInitiated) {
@@ -657,6 +650,7 @@ enum AppBackup {
         LegadoSourceState.reloadFromDefaults()
         LegadoCookies.reloadFromDefaults()
         LegadoVars.reloadFromDefaults()
+        AppThemeStore.shared.reloadFromDefaults()
         DanmakuSettings.shared.reloadFromDefaults()
     }
 
@@ -937,12 +931,18 @@ enum AppBackup {
                 localFavs: curFavs, localRecents: curRecs, localPlaylists: curPls, localNas: curNas, localSources: curSrcs, localMeta: curMeta,
                 incomingFavs: incFavs, incomingRecents: incRecs, incomingPlaylists: incPls, incomingNas: incNas, incomingSources: incSrcs, incomingMeta: incMeta
             )
-            if let out = try? JSONEncoder().encode(merged.favorites) { d.set(out, forKey: MusicStore.favoritesKey) }
-            if let out = try? JSONEncoder().encode(merged.recents) { d.set(out, forKey: MusicStore.recentsKey) }
-            if let out = try? JSONEncoder().encode(merged.playlists) { d.set(out, forKey: MusicStore.playlistsKey) }
-            if let out = try? JSONEncoder().encode(merged.nas) { d.set(out, forKey: MusicStore.nasKey) }
-            if let out = try? JSONEncoder().encode(merged.sources) { d.set(out, forKey: MusicStore.sourcesKey) }
-            if let out = try? JSONEncoder().encode(merged.meta) { d.set(out, forKey: MusicStore.syncMetaKey) }
+            if d.object(forKey: MusicStore.favoritesKey) != nil || !merged.favorites.isEmpty,
+               let out = try? JSONEncoder().encode(merged.favorites) { d.set(out, forKey: MusicStore.favoritesKey) }
+            if d.object(forKey: MusicStore.recentsKey) != nil || !merged.recents.isEmpty,
+               let out = try? JSONEncoder().encode(merged.recents) { d.set(out, forKey: MusicStore.recentsKey) }
+            if d.object(forKey: MusicStore.playlistsKey) != nil || !merged.playlists.isEmpty,
+               let out = try? JSONEncoder().encode(merged.playlists) { d.set(out, forKey: MusicStore.playlistsKey) }
+            if d.object(forKey: MusicStore.nasKey) != nil || !merged.nas.isEmpty,
+               let out = try? JSONEncoder().encode(merged.nas) { d.set(out, forKey: MusicStore.nasKey) }
+            if d.object(forKey: MusicStore.sourcesKey) != nil || merged.sources != curSrcs,
+               let out = try? JSONEncoder().encode(merged.sources) { d.set(out, forKey: MusicStore.sourcesKey) }
+            if d.object(forKey: MusicStore.syncMetaKey) != nil || merged.meta != curMeta,
+               let out = try? JSONEncoder().encode(merged.meta) { d.set(out, forKey: MusicStore.syncMetaKey) }
         }
 
         // LWW merge: content filter word lists
@@ -1575,13 +1575,20 @@ enum AppBackup {
                 localFavs: curFavs, localRecents: curRecs, localPlaylists: curPls, localNas: curNas, localSources: curSrcs, localMeta: curMeta,
                 incomingFavs: incFavs, incomingRecents: incRecs, incomingPlaylists: incPls, incomingNas: incNas, incomingSources: incSrcs, incomingMeta: incMeta
             )
-            if let out = try? JSONEncoder().encode(merged.favorites) { d.set(out, forKey: MusicStore.favoritesKey) }
-            if let out = try? JSONEncoder().encode(merged.recents) { d.set(out, forKey: MusicStore.recentsKey) }
-            if let out = try? JSONEncoder().encode(merged.playlists) { d.set(out, forKey: MusicStore.playlistsKey) }
-            if let out = try? JSONEncoder().encode(merged.nas) { d.set(out, forKey: MusicStore.nasKey) }
-            if let out = try? JSONEncoder().encode(merged.sources) { d.set(out, forKey: MusicStore.sourcesKey) }
-            if let out = try? JSONEncoder().encode(merged.meta) { d.set(out, forKey: MusicStore.syncMetaKey) }
+            if d.object(forKey: MusicStore.favoritesKey) != nil || !merged.favorites.isEmpty,
+               let out = try? JSONEncoder().encode(merged.favorites) { d.set(out, forKey: MusicStore.favoritesKey) }
+            if d.object(forKey: MusicStore.recentsKey) != nil || !merged.recents.isEmpty,
+               let out = try? JSONEncoder().encode(merged.recents) { d.set(out, forKey: MusicStore.recentsKey) }
+            if d.object(forKey: MusicStore.playlistsKey) != nil || !merged.playlists.isEmpty,
+               let out = try? JSONEncoder().encode(merged.playlists) { d.set(out, forKey: MusicStore.playlistsKey) }
+            if d.object(forKey: MusicStore.nasKey) != nil || !merged.nas.isEmpty,
+               let out = try? JSONEncoder().encode(merged.nas) { d.set(out, forKey: MusicStore.nasKey) }
+            if d.object(forKey: MusicStore.sourcesKey) != nil || merged.sources != curSrcs,
+               let out = try? JSONEncoder().encode(merged.sources) { d.set(out, forKey: MusicStore.sourcesKey) }
+            if d.object(forKey: MusicStore.syncMetaKey) != nil || merged.meta != curMeta,
+               let out = try? JSONEncoder().encode(merged.meta) { d.set(out, forKey: MusicStore.syncMetaKey) }
 
+            let lxPreference = music.preferLXSource.flatMap { $0 == d.bool(forKey: "stv.music.lx.prefer") ? nil : $0 }
             if let lxList = music.lxSources {
                 let mappedLx = lxList.map { lx in
                     LXMusicSourceConfig(
@@ -1591,8 +1598,8 @@ enum AppBackup {
                         addedAt: Date(timeIntervalSince1970: Double(lx.addedAtMs) / 1000.0), lastError: nil
                     )
                 }
-                LXMusicSourceStore.shared.mergeFromSync(mappedLx, prefer: music.preferLXSource)
-            } else if let prefer = music.preferLXSource {
+                LXMusicSourceStore.shared.mergeFromSync(mappedLx, prefer: lxPreference)
+            } else if let prefer = lxPreference {
                 LXMusicSourceStore.shared.mergeFromSync([], prefer: prefer)
             }
             let mappedMF = (music.musicFreePlugins ?? []).map { mf in
@@ -1702,10 +1709,12 @@ enum AppBackup {
         // 13. Home layout & feature tab preferences
         if let hp = portable.homePrefs {
             if let incOrder = hp.homeOrder {
-                d.set(incOrder, forKey: "stv.home.sourceOrder")
+                setIfChanged(incOrder, forKey: "stv.home.sourceOrder", defaultValue: [])
             }
             if let incHidden = hp.homeHidden {
-                d.set(incHidden.map(SourceGate.normalizeHomeKey), forKey: "stv.home.hiddenSources")
+                let hidden = Set(incHidden.map(SourceGate.normalizeHomeKey)).sorted()
+                let key = "stv.home.hiddenSources"
+                if hidden != Set(d.stringArray(forKey: key) ?? []).sorted() { d.set(hidden, forKey: key) }
             }
             if let incFolders = hp.homeFolders, !incFolders.isEmpty {
                 let mapped = incFolders.map {
@@ -1727,26 +1736,31 @@ enum AppBackup {
                 for (k, v) in incAliases where !v.isEmpty {
                     aliases[SourceGate.normalizeHomeKey(k)] = v
                 }
-                d.set(aliases, forKey: "stv.home.sourceAliases")
+                setIfChanged(aliases, forKey: "stv.home.sourceAliases", defaultValue: [:])
             }
             if let incPinned = hp.pinnedSearchSources {
-                d.set(incPinned, forKey: "stv.search.pinnedSources")
+                setIfChanged(incPinned, forKey: "stv.search.pinnedSources", defaultValue: [])
             }
-            if let v = hp.showChannelsTab { d.set(v, forKey: "stv.home.showChannels") }
-            if let v = hp.showMangaTab { d.set(v, forKey: "stv.home.showManga") }
-            if let v = hp.showNovelTab { d.set(v, forKey: "stv.home.showNovel") }
-            if let v = hp.showMusicTab { d.set(v, forKey: "stv.home.showMusic") }
-            if let v = hp.showTVBoxTab { d.set(v, forKey: "stv.home.showTVBox") }
-            if let v = hp.enableCMS { d.set(v, forKey: "stv.sources.enableCMS") }
-            if let v = hp.adultChannels { d.set(v, forKey: "stv.sources.adultChannels") }
-            if let v = hp.adultManga { d.set(v, forKey: "stv.sources.adultManga") }
+            setIfChanged(hp.showChannelsTab, forKey: "stv.home.showChannels", defaultValue: true)
+            setIfChanged(hp.showMangaTab, forKey: "stv.home.showManga", defaultValue: true)
+            setIfChanged(hp.showNovelTab, forKey: "stv.home.showNovel", defaultValue: true)
+            setIfChanged(hp.showMusicTab, forKey: "stv.home.showMusic", defaultValue: true)
+            setIfChanged(hp.showTVBoxTab, forKey: "stv.home.showTVBox", defaultValue: false)
+            setIfChanged(hp.enableCMS, forKey: "stv.sources.enableCMS", defaultValue: false)
+            setIfChanged(hp.adultChannels, forKey: "stv.sources.adultChannels", defaultValue: false)
+            setIfChanged(hp.adultManga, forKey: "stv.sources.adultManga", defaultValue: false)
         }
 
-        if let v = portable.adultUnlocked {
-            d.set(v, forKey: "stv.sources.huangguo")
-        }
-        if let adStrip = portable.adStripEnabled {
+        setIfChanged(portable.adultUnlocked, forKey: "stv.sources.huangguo", defaultValue: false)
+        if let adStrip = portable.adStripEnabled, adStrip != HLSAdFilter.enabled {
             HLSAdFilter.enabled = adStrip
         }
+    }
+
+    /// 缺失的默认项已有有效值，恢复相同值时不必写入。
+    private static func setIfChanged<Value: Equatable>(_ value: Value?, forKey key: String, defaultValue: Value) {
+        let defaults = UserDefaults.standard
+        guard let value, value != ((defaults.object(forKey: key) as? Value) ?? defaultValue) else { return }
+        defaults.set(value, forKey: key)
     }
 }

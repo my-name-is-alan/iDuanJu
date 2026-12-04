@@ -126,6 +126,12 @@ enum Sync2Archive {
            sameJSON(local, remoteValue) {
             out.pluginsIndexBase64 = remoteValue
         }
+        // TVBox 恢复会重新编码状态 JSON，键序变化不应触发新段上传。
+        let statePath = "tvbox_store_v2.json"
+        if let local = archive.tvboxFiles[statePath], let remoteValue = remote.tvboxFiles[statePath],
+           sameJSON(local, remoteValue) {
+            out.tvboxFiles[statePath] = remoteValue
+        }
         return out
     }
 

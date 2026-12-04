@@ -35,7 +35,7 @@ private extension HomeRestoreSnapshot {
 
     static func fileDigest() -> String {
         let state = TVBoxStore.backupRoot.appendingPathComponent(tvboxStateName)
-        let lines = pluginFileSignatures() + ["tvbox/\(tvboxStateName)=\(signature(of: state) ?? "")"]
+        let lines = pluginFileSignatures() + ["tvbox/\(tvboxStateName)=\(signature(of: state, normalizeJSON: true) ?? "")"]
         return lines.sorted().joined(separator: "\n")
     }
 
@@ -46,20 +46,23 @@ private extension HomeRestoreSnapshot {
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return [] }
         var out: [String] = []
         for case let url as URL in walker {
-            guard let sig = signature(of: url) else { continue }
+            guard url.lastPathComponent != "plugin.log" else { continue }
+            let isIndex = url.path == root.appendingPathComponent("index.json").path
+            guard let sig = signature(of: url, normalizeJSON: isIndex) else { continue }
             out.append("plugins\(url.path.dropFirst(root.path.count))=\(sig)")
         }
         return out
     }
 
     /// 小文件读内容做 SHA-256；超过导出上限的只记长度，避免为比对整读大文件。
-    static func signature(of url: URL) -> String? {
+    static func signature(of url: URL, normalizeJSON: Bool) -> String? {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
         guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { return nil }
         let size = values.fileSize ?? 0
         guard size <= maxHashedFileBytes, let data = try? Data(contentsOf: url) else { return "size:\(size)" }
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        return "\(size):\(digest)"
+        let bytes = normalizeJSON ? canonicalJSON(data).map { Data($0.utf8) } ?? data : data
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return "\(bytes.count):\(digest)"
     }
 
     /// 取值规范化：字典按键排序、JSON 数据统一键顺序，避免编码顺序差异被当成内容变化。

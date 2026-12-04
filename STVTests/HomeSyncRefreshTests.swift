@@ -47,6 +47,34 @@ final class HomeSyncRefreshTests: XCTestCase {
         XCTAssertEqual(BoardCache.shared.feed(board).items.count, 1, "无实际变化不得清空首页已加载的榜单内容")
     }
 
+    func testRestorePortableDefaultsLeavesAbsentPreferencesAndKeepsFeed() async throws {
+        let defaults = UserDefaults.standard
+        let expectedAbsent = [
+            "stv.home.sourceOrder", "stv.home.showChannels", "stv.sources.huangguo", HLSAdFilter.defaultsKey,
+            MusicStore.favoritesKey, MusicStore.recentsKey, MusicStore.playlistsKey, MusicStore.nasKey,
+            MusicStore.syncMetaKey, "stv.music.lx.prefer"
+        ]
+        let previous = expectedAbsent.compactMap { key in defaults.object(forKey: key).map { (key, $0) } }
+        expectedAbsent.forEach { defaults.removeObject(forKey: $0) }
+        defer {
+            expectedAbsent.forEach { defaults.removeObject(forKey: $0) }
+            previous.forEach { defaults.set($0.1, forKey: $0.0) }
+            SourceGate.shared.reloadFromDefaults()
+        }
+        let portable = AppBackup.PortableData(
+            music: .init(preferLXSource: false), homePrefs: .init(homeOrder: [], showChannelsTab: true),
+            adultUnlocked: false, adStripEnabled: true
+        )
+        let data = try AppBackup.encodeArchive(.init(appVersion: "test", portable: portable))
+        let feed = loadedFeed()
+
+        _ = try await AppBackup.restore(from: data)
+
+        for key in expectedAbsent { XCTAssertNil(defaults.object(forKey: key), key) }
+        XCTAssertEqual(BoardCache.shared.revision, 0)
+        XCTAssertTrue(BoardCache.shared.feed(board) === feed)
+    }
+
     /// 恢复与本机不同的内容：首页必须换掉旧榜单缓存（视图里持有的是旧 `BoardFeed`），并推进修订号触发重载。
     func testRestoreWithActualChangeReloadsHomeBoards() async throws {
         UserDefaults.standard.set("cloud", forKey: Self.configKey)
