@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.iduanju.IdjApp
+import app.iduanju.core.plugin.PluginManifest
+import app.iduanju.core.plugin.PluginSubscription
 import app.iduanju.plugin.PluginStore
 import app.iduanju.ui.player.PlayerPrefs
 import app.iduanju.ui.player.speedText
@@ -38,6 +39,7 @@ import app.iduanju.ui.tv.focus.LocalTvToast
 import app.iduanju.ui.tv.focus.TvPage
 import app.iduanju.ui.tv.focus.TvPageShell
 import app.iduanju.ui.tv.theme.TvDimens
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,12 +54,17 @@ private val KIND_ICONS = mapOf("短剧" to TvIcon.Bolt, "长视频" to TvIcon.Mo
 /** 片源管理（原型 sources.js）：健康概览、按类型分组的开关（整组全开 / 全停）、从网址添加、播放设置。 */
 @Composable
 fun TvSourcesScreen() {
-    val plugins = IdjApp.instance.plugins.plugins
+    val app = IdjApp.instance
+    val store = app.plugins
+    val adult = app.cms.adultUnlocked
+    val plugins = store.plugins.filter { adult || !it.adult }
+    val subscriptions = store.subscriptions.toList()
+    val updates = newestUpdates(plugins, subscriptions, adult)
     TvPage(routeKey = TvRoutes.SOURCES, initialFocus = { plugins.firstOrNull()?.let { "sources:toggle:${it.id}" } ?: "sources:add:url" }) {
         TvPageShell {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceXxl)) {
-                SourcesAside(plugins)
-                SourcesMain(plugins, Modifier.weight(1f))
+                SourcesAside(plugins, updates.size, subscriptions.size)
+                SourcesMain(plugins, subscriptions, updates, Modifier.weight(1f))
             }
         }
     }
@@ -65,7 +72,7 @@ fun TvSourcesScreen() {
 
 /** 右栏：按类型分组的开关、添加片源、播放设置。 */
 @Composable
-private fun SourcesMain(plugins: List<PluginStore.Installed>, modifier: Modifier) {
+private fun SourcesMain(plugins: List<PluginStore.Installed>, subscriptions: List<PluginSubscription>, updates: Map<String, String>, modifier: Modifier) {
     val toast = LocalTvToast.current
     val host = LocalTvOverlayHost.current
     val ctx = LocalContext.current
@@ -74,36 +81,77 @@ private fun SourcesMain(plugins: List<PluginStore.Installed>, modifier: Modifier
     val autoNext = remember { mutableStateOf(PlayerPrefs.getAutoNext(ctx)) }
     val onInstall: (String) -> Unit = { url -> scope.launch { install(url, toast) } }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
-        pluginGroups(plugins).forEach { (kind, list) -> KindGroup(kind, list, toast) }
+        pluginGroups(plugins).forEach { (kind, list) -> KindGroup(kind, list, updates, toast) }
         AddSection(host, onInstall)
+        if (subscriptions.isNotEmpty()) {
+            TvGroupHeader("订阅")
+            TvListGroup {
+                subscriptions.forEach { sub ->
+                    TvListRow("sources:subscription:${sub.url}", sub.name, {
+                        val adult = IdjApp.instance.cms.adultUnlocked
+                        val entries = sub.plugins.filter { adult || it.adult != true }.distinctBy { it.id }
+                        if (entries.isEmpty()) toast.show("此订阅没有可安装的插件")
+                        else host.menu(sub.name, "选择要安装或更新的插件", entries.map { entry ->
+                            TvMenuOption("subscription:${entry.id}", "${entry.name}${entry.version?.let { " v$it" }.orEmpty()}") {
+                                scope.launch { install(entry.manifest, toast, origin = "订阅：${sub.url}") }
+                            }
+                        })
+                    }, icon = TvIcon.Link, subtitle = sub.url)
+                }
+            }
+        }
         PlaybackSection(speed, autoNext, ctx, host, toast)
     }
 }
 
-private suspend fun install(url: String, toast: app.iduanju.ui.tv.focus.TvToast) {
+private suspend fun install(url: String, toast: app.iduanju.ui.tv.focus.TvToast, origin: String? = null) {
     val text = url.trim()
     if (text.isEmpty()) return
+    if (!text.startsWith("https://", ignoreCase = true) && !text.startsWith("http://", ignoreCase = true)) {
+        toast.show("请输入以 http:// 或 https:// 开头的网址")
+        return
+    }
     val message = withContext(Dispatchers.IO) {
-        runCatching {
-            val body = PluginStore.download(text)
-            if (body.isBlank()) "下载失败，请检查地址" else "已安装「${IdjApp.instance.plugins.install(body, "manual").name}」"
-        }.getOrElse { (it as? app.iduanju.core.plugin.PluginException)?.friendly ?: (it.message ?: "安装失败") }
+        try {
+            when (val result = IdjApp.instance.plugins.interpret(text, origin)) {
+                is PluginStore.Pasted.Plugin -> "已安装「${result.rec.name}」"
+                is PluginStore.Pasted.Subscription -> "已添加「${result.sub.name}」，请从订阅中选择插件"
+                is PluginStore.Pasted.TVBox -> "这是 TVBox 配置，请在 TVBox 页面导入"
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            (e as? app.iduanju.core.plugin.PluginException)?.friendly ?: (e.message ?: "安装失败")
+        }
     }
     toast.show(message)
 }
 
+private fun newestUpdates(plugins: List<PluginStore.Installed>, subscriptions: List<PluginSubscription>, adult: Boolean): Map<String, String> {
+    val installed = plugins.associateBy { it.id }
+    val updates = mutableMapOf<String, String>()
+    subscriptions.forEach { sub ->
+        sub.plugins.forEach entryLoop@{ entry ->
+            if (entry.adult == true && !adult) return@entryLoop
+            val version = entry.version ?: return@entryLoop
+            val current = updates[entry.id] ?: installed[entry.id]?.version ?: return@entryLoop
+            if (PluginManifest.compare(version, current) > 0) updates[entry.id] = version
+        }
+    }
+    return updates
+}
+
 /** 左栏：标题、说明与健康卡。 */
 @Composable
-private fun SourcesAside(plugins: List<PluginStore.Installed>) {
+private fun SourcesAside(plugins: List<PluginStore.Installed>, updates: Int, subscriptions: Int) {
     val c = IdjThemeColors
     val enabled = plugins.count { it.enabled }
-    val subscription = plugins.count { it.origin.startsWith("订阅") }
     Column(Modifier.width(ASIDE_WIDTH_DP.dp), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceMd)) {
         Text("片源管理", color = c.text, fontSize = TvDimens.textDisplay, fontWeight = FontWeight.ExtraBold)
         Text("启用或停用片源会立即影响首页频道、搜索和找剧。插件在独立沙箱中运行，彼此的 Cookie 与存储互相隔离。", color = c.secondary, fontSize = TvDimens.textMeta)
         TvHealthCard("$enabled/${plugins.size}", "已启用")
-        TvHealthCard("0", "可更新")
-        TvHealthCard("$subscription", "订阅源")
+        TvHealthCard("$updates", "可更新")
+        TvHealthCard("$subscriptions", "订阅源")
     }
 }
 
@@ -114,7 +162,7 @@ private fun kindLabel(p: PluginStore.Installed): String = when (p.type) { "video
 
 /** 按类型分组：标题 + 全开 / 全停，组内每行可聚焦，OK 切换且焦点不动。 */
 @Composable
-private fun KindGroup(kind: String, list: List<PluginStore.Installed>, toast: app.iduanju.ui.tv.focus.TvToast) {
+private fun KindGroup(kind: String, list: List<PluginStore.Installed>, updates: Map<String, String>, toast: app.iduanju.ui.tv.focus.TvToast) {
     val plugins = IdjApp.instance.plugins
     val zone = "sources:list:$kind"
     Column {
@@ -122,22 +170,23 @@ private fun KindGroup(kind: String, list: List<PluginStore.Installed>, toast: ap
             TvChip("sources:group:$kind:on", "全开", { plugins.setEnabledBatch(list.map { it.id }.toSet(), true); toast.show("已全部启用 ${list.size} 个片源") })
             TvChip("sources:group:$kind:off", "全停", { plugins.setEnabledBatch(list.map { it.id }.toSet(), false); toast.show("已全部停用 ${list.size} 个片源") })
         })
-        TvListGroup { list.forEach { p -> SourceRow(p, kind, toast) } }
+        TvListGroup { list.forEach { p -> SourceRow(p, kind, updates[p.id], toast) } }
     }
 }
 
 /** 片源行：名称 +「可更新」徽标、版本 · 来源 · 状态，右侧开关；OK 切换，焦点不动。 */
 @Composable
-private fun SourceRow(p: PluginStore.Installed, kind: String, toast: app.iduanju.ui.tv.focus.TvToast) {
+private fun SourceRow(p: PluginStore.Installed, kind: String, update: String?, toast: app.iduanju.ui.tv.focus.TvToast) {
     val plugins = IdjApp.instance.plugins
-    val version = p.version.takeIf { it.startsWith(VERSION_PREFIX) || it.isEmpty() } ?: VERSION_PREFIX + p.version
-    val subtitle = "$version · ${p.origin} · ${if (p.enabled) "已启用" else "已停用"}"
+    val version = p.version.withVersionPrefix()
+    val subtitle = "$version · ${p.origin} · ${if (p.enabled) "已启用" else "已停用"}" +
+        (update?.let { " · 可更新至 ${it.withVersionPrefix()}" } ?: "")
     TvListRow(key = "sources:toggle:${p.id}", title = p.name, onClick = { plugins.setEnabled(p.id, !p.enabled); toast.show("${if (!p.enabled) "已启用" else "已停用"}「${p.name}」") },
         icon = KIND_ICONS[p.type] ?: TvIcon.Extension, subtitle = subtitle, zone = "sources:list:$kind",
         trailing = { TvToggleSwitch(p.enabled) })
 }
 
-/** 添加片源：电视上没有文件管理器，用屏幕键盘输入网址下载插件包。 */
+/** 添加片源：电视上没有文件管理器，用系统输入法输入网址下载插件包。 */
 @Composable
 private fun AddSection(host: app.iduanju.ui.tv.components.TvOverlayHost, onInstall: (String) -> Unit) {
     val spec = app.iduanju.ui.tv.components.TvTextEntrySpec(title = "从网址添加片源", placeholder = "插件包或订阅的 http(s) 地址", snippets = listOf("https://", "http://"), onSubmit = onInstall)
@@ -173,3 +222,5 @@ private fun ValueTrailing(text: String) {
         TvIconView(TvIcon.ChevronRight, tint = IdjThemeColors.secondary)
     }
 }
+
+private fun String.withVersionPrefix() = if (startsWith(VERSION_PREFIX) || isEmpty()) this else VERSION_PREFIX + this
