@@ -1299,7 +1299,7 @@ struct NovelWebDetailView: View {
                     DSBackButton(tone: pinned ? .glass : .overlay) { dismiss() }
                     Spacer(minLength: 0)
                     HStack(spacing: 0) {
-                        barIcon(onShelf == nil ? "bookmark" : "bookmark.fill", active: onShelf != nil, enabled: canOpen && onShelf == nil && !isMedia) { read(open: false) }
+                        barIcon(onShelf == nil ? "bookmark" : "bookmark.fill", active: onShelf != nil, enabled: canOpen && onShelf == nil) { read(open: false) }
                             .accessibilityLabel(onShelf == nil ? "加入书架" : "已在书架")
                             .accessibilityIdentifier("detail.add")
                         barIcon("arrow.down.to.line", active: false, enabled: canOpen && !isMedia) { downloadBook = onShelf ?? store.addWeb(item, info: info, toc: toc ?? []) }
