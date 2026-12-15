@@ -450,7 +450,7 @@ final class PluginStore: ObservableObject {
                 guard var s = iter.next() else { return false }
                 tg.addTask {
                     do {
-                        let data = try await PluginInstaller.download(s.url, limit: 1 << 20)
+                        let data = try await PluginInstaller.download(s.url, limit: (2 << 20) + 1)
                         try PluginInstaller.applySubscription(data, to: &s)
                     } catch {
                         s.error = error.localizedDescription
@@ -505,7 +505,7 @@ final class PluginStore: ObservableObject {
     func removeSubscription(_ url: String) { subscriptions.removeAll { $0.url == url }; saveSubs() }
 
     private func refresh(_ sub: inout PluginSubscription) async throws {
-        let data = try await PluginInstaller.download(sub.url, limit: 1 << 20)
+        let data = try await PluginInstaller.download(sub.url, limit: (2 << 20) + 1)
         try PluginInstaller.applySubscription(data, to: &sub)
     }
 

@@ -182,6 +182,9 @@ enum CSSXPath {
 final class HTMLSession {
     private var docs: [htmlDocPtr] = []
     private var nodes: [xmlNodePtr] = []
+    /// Base URL passed to `parse(_:base:)` for each document, parallel to `docs`
+    /// (nil when the plugin passed no base). Used only by `attr("abs:…")`.
+    private var docBases: [URL?] = []
     static let maxNodes = 300_000
     static let maxDocs = 64
 
@@ -189,17 +192,25 @@ final class HTMLSession {
 
     func reset() {
         for d in docs { xmlFreeDoc(d) }
-        docs = []; nodes = []
+        docs = []; nodes = []; docBases = []
     }
 
-    func parse(_ text: String) throws -> Int {
+    /// Parses `text` as an HTML document. `base` is the page URL (Android: `Jsoup.parse(text, base)`);
+    /// it is kept per document so `attr("abs:…")` can resolve relative links against it.
+    /// With no base, plain attributes behave exactly as before and `abs:` resolves to "".
+    func parse(_ text: String, base: String? = nil) throws -> Int {
         guard docs.count < Self.maxDocs else { throw PluginError.runtime(code: "E_MEMORY", message: "单次调用解析的页面太多") }
         let opts = Int32(HTML_PARSE_RECOVER.rawValue | HTML_PARSE_NOERROR.rawValue | HTML_PARSE_NOWARNING.rawValue | HTML_PARSE_NONET.rawValue | HTML_PARSE_COMPACT.rawValue)
         var src = text.isEmpty ? "<html></html>" : text
         if src.utf8.count > 20 * 1024 * 1024 { src = String(src.prefix(20 * 1024 * 1024)) }
-        let doc: htmlDocPtr? = src.withCString { p in htmlReadMemory(p, Int32(strlen(p)), "about:blank", "UTF-8", opts) }
+        let baseURL = (base ?? "").isEmpty ? nil : URL(string: base!)
+        let urlArg = baseURL?.absoluteString ?? "about:blank"
+        let doc: htmlDocPtr? = urlArg.withCString { url in
+            src.withCString { p in htmlReadMemory(p, Int32(strlen(p)), url, "UTF-8", opts) }
+        }
         guard let doc else { throw PluginError.runtime(code: "E_PARSE", message: "HTML 解析失败") }
         docs.append(doc)
+        docBases.append(baseURL)
         return add(UnsafeMutableRawPointer(doc).assumingMemoryBound(to: xmlNode.self))
     }
 
@@ -242,9 +253,50 @@ final class HTMLSession {
 
     func attr(_ id: Int, _ name: String) throws -> String {
         let n = try node(id)
-        guard n.pointee.type == XML_ELEMENT_NODE, let v = xmlGetProp(n, name.lowercased()) else { return "" }
+        guard n.pointee.type == XML_ELEMENT_NODE else { return "" }
+        // Jsoup `absUrl()`: `attr("abs:href")` / `attr("abs:src")` resolve the raw attribute
+        // against the document base URL. Without a base there is nothing to resolve against,
+        // so this returns "" — the same as before the fix (the raw attribute was never
+        // reachable under an `abs:` key) and the same as Jsoup with an empty base URI.
+        if name.lowercased().hasPrefix("abs:") {
+            let rawName = String(name.dropFirst(4)).lowercased()
+            guard !rawName.isEmpty, let v = xmlGetProp(n, rawName) else { return "" }
+            defer { xmlFree(v) }
+            let raw = String(cString: v)
+            guard let base = baseURL(for: n) else { return "" }
+            return URL(string: raw, relativeTo: base)?.absoluteString ?? ""
+        }
+        guard let v = xmlGetProp(n, name.lowercased()) else { return "" }
         defer { xmlFree(v) }
         return String(cString: v)
+    }
+
+    /// Effective base URL for a node: a `<base href>` in the document wins (Jsoup behaviour),
+    /// otherwise the `base` argument passed to `parse(_:base:)` (the page URL).
+    private func baseURL(for n: xmlNodePtr) -> URL? {
+        guard let doc = n.pointee.doc, let idx = docs.firstIndex(where: { $0 == doc }) else { return nil }
+        let stored = idx < docBases.count ? docBases[idx] : nil
+        if let href = baseElementHref(doc) {
+            if let base = stored, let resolved = URL(string: href, relativeTo: base)?.absoluteURL { return resolved }
+            return URL(string: href)
+        }
+        return stored
+    }
+
+    private func baseElementHref(_ doc: xmlDocPtr) -> String? {
+        guard let root = xmlDocGetRootElement(doc) else { return nil }
+        var stack: [xmlNodePtr] = [root]
+        while let cur = stack.popLast() {
+            if cur.pointee.type == XML_ELEMENT_NODE, let name = cur.pointee.name,
+               String(cString: name).lowercased() == "base",
+               let v = xmlGetProp(cur, "href") {
+                defer { xmlFree(v) }
+                return String(cString: v)
+            }
+            var c = cur.pointee.children
+            while let child = c { stack.append(child); c = child.pointee.next }
+        }
+        return nil
     }
 
     func html(_ id: Int, outer: Bool) throws -> String {

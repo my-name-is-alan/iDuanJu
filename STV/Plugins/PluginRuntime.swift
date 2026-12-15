@@ -137,7 +137,7 @@ final class PluginHostContext: @unchecked Sendable {
             case "cookie.set":
                 try cookieSet(a)
                 return .success(nil)
-            case "html.parse": return .success(try out(try html.parse(str("text"))))
+            case "html.parse": return .success(try out(try html.parse(str("text"), base: str("base"))))
             case "html.select": return .success(try out(try html.select(a["id"] as? Int ?? 0, str("q"), first: a["first"] as? Bool ?? false)))
             case "html.text": return .success(try out(try html.text(a["id"] as? Int ?? 0)))
             case "html.html": return .success(try out(try html.html(a["id"] as? Int ?? 0, outer: false)))

@@ -149,7 +149,13 @@ enum PluginCrypto {
 
     static func rsaVerify(pem: String, data: Data, signature: Data, hash: String) throws -> Bool {
         let k = try publicKey(pem: pem)
-        let alg: SecKeyAlgorithm = hash.lowercased() == "sha1" ? .rsaSignatureMessagePKCS1v15SHA1 : .rsaSignatureMessagePKCS1v15SHA256
+        let alg: SecKeyAlgorithm
+        switch hash.lowercased() {
+        case "sha1": alg = .rsaSignatureMessagePKCS1v15SHA1
+        case "sha256": alg = .rsaSignatureMessagePKCS1v15SHA256
+        case "sha512": alg = .rsaSignatureMessagePKCS1v15SHA512
+        default: throw fail("不支持的 RSA 验签哈希 \(hash)")
+        }
         return SecKeyVerifySignature(k, alg, data as CFData, signature as CFData, nil)
     }
 
