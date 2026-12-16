@@ -46,8 +46,11 @@ final class SourceGate: ObservableObject {
     /// User-configurable visibility for Home feature tabs (频道 / 漫画 / 小说 / 音乐).
     @Published private(set) var showChannelsTab: Bool
     @Published private(set) var showMangaTab: Bool
+    @Published private(set) var showDiscoverTab: Bool
     @Published private(set) var showNovelTab: Bool
     @Published private(set) var showMusicTab: Bool
+    @Published private(set) var showFavoritesTab: Bool
+    @Published private(set) var showHistoryTab: Bool
     /// Bumped after every state mutation so views observing `$revision` always read post-mutation values.
     @Published private(set) var revision = 0
     private let d = UserDefaults.standard
@@ -62,8 +65,11 @@ final class SourceGate: ObservableObject {
     nonisolated(unsafe) private static var aliasSnap: [String: String] = [:]
     private static let showChannelsKey = "stv.home.showChannels"
     private static let showMangaKey = "stv.home.showManga"
+    private static let showDiscoverKey = "stv.home.showDiscover"
     private static let showNovelKey = "stv.home.showNovel"
     private static let showMusicKey = "stv.home.showMusic"
+    private static let showFavoritesKey = "stv.home.showFavorites"
+    private static let showHistoryKey = "stv.home.showHistory"
 
     private init() {
         let raw = d.stringArray(forKey: "stv.sources.enabled") ?? []
@@ -84,8 +90,11 @@ final class SourceGate: ObservableObject {
         pinnedSearchSources = d.stringArray(forKey: Self.pinnedSearchKey) ?? []
         showChannelsTab = (d.object(forKey: Self.showChannelsKey) as? Bool) ?? true
         showMangaTab = (d.object(forKey: Self.showMangaKey) as? Bool) ?? true
+        showDiscoverTab = (d.object(forKey: Self.showDiscoverKey) as? Bool) ?? true
         showNovelTab = (d.object(forKey: Self.showNovelKey) as? Bool) ?? true
         showMusicTab = (d.object(forKey: Self.showMusicKey) as? Bool) ?? true
+        showFavoritesTab = (d.object(forKey: Self.showFavoritesKey) as? Bool) ?? false
+        showHistoryTab = (d.object(forKey: Self.showHistoryKey) as? Bool) ?? false
         #if DEBUG
         // Simulator screenshot hook: STV_SOURCES=jable,missav enables those sites for this run.
         if let e = ProcessInfo.processInfo.environment["STV_SOURCES"], !e.isEmpty {
@@ -142,8 +151,30 @@ final class SourceGate: ObservableObject {
     func setAdultManga(_ on: Bool) { adultManga = on; d.set(on, forKey: "stv.sources.adultManga"); revision += 1 }
     func setShowChannelsTab(_ on: Bool) { showChannelsTab = on; d.set(on, forKey: Self.showChannelsKey); revision += 1 }
     func setShowMangaTab(_ on: Bool) { showMangaTab = on; d.set(on, forKey: Self.showMangaKey); revision += 1 }
-    func setShowNovelTab(_ on: Bool) { showNovelTab = on; d.set(on, forKey: Self.showNovelKey); revision += 1 }
-    func setShowMusicTab(_ on: Bool) { showMusicTab = on; d.set(on, forKey: Self.showMusicKey); revision += 1 }
+    /// Bottom bar shows at most 5 tabs (home/profile fixed); enabling another optional tab past the cap is refused.
+    var bottomTabVisibleCount: Int {
+        2 + (showDiscoverTab ? 1 : 0) + (showMusicTab ? 1 : 0) + (showNovelTab ? 1 : 0) + (showFavoritesTab ? 1 : 0) + (showHistoryTab ? 1 : 0)
+    }
+    func setShowDiscoverTab(_ on: Bool) {
+        if on && !showDiscoverTab && bottomTabVisibleCount >= 5 { return }
+        showDiscoverTab = on; d.set(on, forKey: Self.showDiscoverKey); revision += 1
+    }
+    func setShowNovelTab(_ on: Bool) {
+        if on && !showNovelTab && bottomTabVisibleCount >= 5 { return }
+        showNovelTab = on; d.set(on, forKey: Self.showNovelKey); revision += 1
+    }
+    func setShowMusicTab(_ on: Bool) {
+        if on && !showMusicTab && bottomTabVisibleCount >= 5 { return }
+        showMusicTab = on; d.set(on, forKey: Self.showMusicKey); revision += 1
+    }
+    func setShowFavoritesTab(_ on: Bool) {
+        if on && !showFavoritesTab && bottomTabVisibleCount >= 5 { return }
+        showFavoritesTab = on; d.set(on, forKey: Self.showFavoritesKey); revision += 1
+    }
+    func setShowHistoryTab(_ on: Bool) {
+        if on && !showHistoryTab && bottomTabVisibleCount >= 5 { return }
+        showHistoryTab = on; d.set(on, forKey: Self.showHistoryKey); revision += 1
+    }
 
     func set(_ s: DramaSource, on: Bool) {
         if let pid = s.pluginID {
@@ -176,8 +207,11 @@ final class SourceGate: ObservableObject {
         pinnedSearchSources = d.stringArray(forKey: Self.pinnedSearchKey) ?? []
         showChannelsTab = (d.object(forKey: Self.showChannelsKey) as? Bool) ?? true
         showMangaTab = (d.object(forKey: Self.showMangaKey) as? Bool) ?? true
+        showDiscoverTab = (d.object(forKey: Self.showDiscoverKey) as? Bool) ?? true
         showNovelTab = (d.object(forKey: Self.showNovelKey) as? Bool) ?? true
         showMusicTab = (d.object(forKey: Self.showMusicKey) as? Bool) ?? true
+        showFavoritesTab = (d.object(forKey: Self.showFavoritesKey) as? Bool) ?? false
+        showHistoryTab = (d.object(forKey: Self.showHistoryKey) as? Bool) ?? false
         revision += 1
     }
 
@@ -243,7 +277,7 @@ final class SourceGate: ObservableObject {
     // MARK: Bottom tab ordering & naming
 
     nonisolated static let bottomTabLabelMaxLength = 12
-    nonisolated static let defaultBottomTabKeys: [String] = ["home", "discover", "music", "novel", "profile"]
+    nonisolated static let defaultBottomTabKeys: [String] = ["home", "discover", "music", "novel", "favorites", "history", "profile"]
 
     nonisolated static func sanitizeBottomTabOrder(_ raw: [String]) -> [String] {
         var seen = Set<String>()
@@ -267,11 +301,16 @@ final class SourceGate: ObservableObject {
         return out
     }
 
-    nonisolated static func orderedBottomTabKeys(showMusic: Bool, showNovel: Bool, savedOrder: [String]) -> [String] {
-        var visible: [String] = ["home", "discover"]
+    nonisolated static func orderedBottomTabKeys(showMusic: Bool, showNovel: Bool, showDiscover: Bool = true, showFavorites: Bool = false, showHistory: Bool = false, savedOrder: [String]) -> [String] {
+        var visible: [String] = ["home"]
+        if showDiscover { visible.append("discover") }
         if showMusic { visible.append("music") }
         if showNovel { visible.append("novel") }
+        if showFavorites { visible.append("favorites") }
+        if showHistory { visible.append("history") }
         visible.append("profile")
+        // At most 5 shown; keep profile last even if a synced state enabled every optional tab.
+        if visible.count > 5 { visible = Array(visible.prefix(4)) + ["profile"] }
         let cleanOrder = sanitizeBottomTabOrder(savedOrder)
         guard !cleanOrder.isEmpty else { return visible }
         var rank: [String: Int] = [:]
@@ -285,6 +324,9 @@ final class SourceGate: ObservableObject {
         Self.orderedBottomTabKeys(
             showMusic: showMusic ?? showMusicTab,
             showNovel: showNovel ?? showNovelTab,
+            showDiscover: showDiscoverTab,
+            showFavorites: showFavoritesTab,
+            showHistory: showHistoryTab,
             savedOrder: bottomTabOrder
         )
     }
