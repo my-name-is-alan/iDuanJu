@@ -324,7 +324,7 @@ jobs:
           assert not pushed_tag.endswith('-android'), 'Trigger tag must not end with -android'
 
           badging = pathlib.Path('apk-manifest.txt').read_text()
-          m = re.search(r"package: name='app.iduanju' versionCode='(\d+)' versionName='([\d.]+)-android'", badging)
+          m = re.search(r"package: name='app.ziyuanbao' versionCode='(\d+)' versionName='([\d.]+)-android'", badging)
           assert m, f'Unexpected APK package/version: {badging[:300]}'
           android_code, android_version = m.groups()
 
@@ -428,7 +428,7 @@ jobs:
             NOTES_SRC="docs/releases/${PUSHED_TAG}.md"
           fi
 
-          TITLE="i短剧 ${IOS_VERSION} (iOS / Android / macOS / Windows · ${RELEASE_TAG})"
+          TITLE="资源包 ${IOS_VERSION} (iOS / Android / macOS / Windows · ${RELEASE_TAG})"
           INSTALL=$(printf '%s\n%s\n%s\n%s\n%s' \
             "- **iOS**：包内版本 ${IOS_VERSION} build ${IOS_BUILD}（IPA 未签名，最低 iOS 16，请自签或巨魔安装）。" \
             "- **Android**：包内版本 ${ANDROID_VERSION}-android（versionCode ${ANDROID_CODE}）。使用统一分发证书签名，可直接覆盖同签名旧版。" \
