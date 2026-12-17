@@ -28,11 +28,12 @@ class AppReleaseMirrorTest {
     }
 
     @Test fun `applies mirror prefix only to official GitHub release hosts`() {
-        val api = AppRelease.API
+        val api = "https://api.github.com/repos/nonullgg/iDuanJu/releases?per_page=30"
         val apk = "https://github.com/my-name-is-alan/iDuanJu/releases/download/v1.0.13-android/iDuanJu.apk"
         assertEquals("https://gh-proxy.com/$api", AppRelease.applyMirror(api, "https://gh-proxy.com/"))
         assertEquals("https://gh-proxy.com/$apk", AppRelease.applyMirror(apk, "https://gh-proxy.com/"))
         assertEquals("https://other.example.com/a.apk", AppRelease.applyMirror("https://other.example.com/a.apk", "https://gh-proxy.com/"))
+        assertEquals(AppRelease.API, AppRelease.applyMirror(AppRelease.API, "https://gh-proxy.com/"))
         assertEquals(apk, AppRelease.applyMirror(apk, null))
     }
 }

@@ -18,7 +18,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Checks GitHub Releases for a newer `*-android` build, downloads its APK and hands it to the system installer.
+ * Checks the compatible release service for a newer build, downloads its APK and hands it to the system installer.
  * Auto checks (app start) are throttled and silent on failure; 我的 → 检查更新 reports every outcome.
  */
 class AppUpdater(private val ctx: Context) {

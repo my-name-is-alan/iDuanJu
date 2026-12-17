@@ -25,8 +25,8 @@ android {
         applicationId = "app.ziyuanbao"
         minSdk = MIN_SDK_VERSION
         targetSdk = 35
-        versionCode = 136
-        versionName = "1.0.36-android"
+        versionCode = 137
+        versionName = "1.0.37-android"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     val localKeystore = rootProject.file("../local-plugins/iduanju-local.jks")

@@ -4,7 +4,7 @@ import app.ziyuanbao.core.util.NetGuard
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 
-/** One Android build published as a GitHub release (tag `v<x.y.z>-android`, one .apk asset). */
+/** One Android build published in a GitHub-compatible release manifest. */
 data class AppRelease(
     val tag: String,
     val version: List<Int>,
@@ -21,8 +21,8 @@ data class AppRelease(
     val versionName get() = version.joinToString(".")
 
     companion object {
-        const val REPO = "my-name-is-alan/iDuanJu"
-        const val API = "https://api.github.com/repos/$REPO/releases?per_page=30"
+        const val REPO = "nonullgg/iDuanJu"
+        const val API = "https://box.xn--4bra.fun/iduanju/"
         val MIRROR_PRESETS = listOf("https://gh-proxy.com/", "https://ghfast.top/")
         private val GITHUB_HOSTS = setOf(
             "github.com",
