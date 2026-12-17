@@ -79,8 +79,19 @@ MuMu 在部分 Compose 类结束后会把移除测试任务报告成 `Process cr
 - PC Rust 新增 `rss.rs`、`tool.rs` 与 `state/resources.rs`，支持 RSS/Atom、阅读状态、RSS 插件目录与连续分页、Recipe 工具目录/执行、JSON/JSONPath/CSS/Regex、收藏、最近使用及历史。
 - PC Flutter 新增双栏 `rss_screen.dart`、`tools_screen.dart`，导航键 `rss` / `tools` 与手机端排序、命名兼容。
 - PC RSS 使用 `novels/rss/` 下与 Android 相同的三份 JSON；同步按 `updatedAtMs/stateUpdatedAtMs/deletedAtMs` 合并，保留本地正文缓存。
-- 验证：Android App **125 tests / 0 failures**；PC Rust **148 tests / 0 failures**；`dart analyze` **No issues found**；Flutter 全量测试及新增模型测试通过，Dart FFI 在构建 `idj_core.dll` 后通过。
-- Windows 的 Flutter 桌面打包仍受系统符号链接权限限制，本轮完成源码分析和 Flutter 测试，不声称已生成 Windows 安装包。
+- 验证：Android App **125 tests / 0 failures**；PC Rust **149 tests / 0 failures**；`dart analyze` **No issues found**；Flutter 全量测试及新增模型测试通过，Dart FFI 在构建 `idj_core.dll` 后通过。
+- Windows 安装包由 GitHub Actions Windows Runner 生成，包含 Inno Setup EXE 和便携 ZIP。
+
+## 1.0.37 正式版
+
+- 图标源已覆盖 Android 各密度及自适应前景、PC 界面与托盘、Windows/macOS/iOS 资源。
+- 版本统一为 1.0.37；Android `app.ziyuanbao`、versionCode 137，名称“资源包”。
+- 正式 CI 运行：`50038158336`，APK 与 Windows 构建均成功。
+- CI 产物：`iDuanJu-1.0.37-release-android.apk`、`iDuanJu-1.0.37-release-windows-x64-setup.exe` 和便携 ZIP，均已下载并校验 SHA-256。
+- 本地 Release APK 已在 MuMu 安装并启动：[mumu-release-1.0.37.png](mumu-release-1.0.37.png)。
+- 安装包与 GitHub 兼容 JSON 清单已部署到 `/www/wwwroot/gengxin/iduanju/`，线上地址 `https://box.xn--4bra.fun/iduanju/`。
+- 线上 APK、EXE、ZIP 均返回 HTTP 200，远端 SHA-256 与 CI 本地产物一致。
+- 正式 APK 内执行“检查更新”实际返回“已是最新版本（1.0.37）”：[mumu-release-update-check.png](mumu-release-update-check.png)。
 
 ## 验收边界
 
