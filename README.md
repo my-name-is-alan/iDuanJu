@@ -1,4 +1,4 @@
-# i短剧 (iDuanJu)
+# 资源包 (Ziyuanbao)
 
 > **本项目完全免费、开源，禁止任何形式的付费分发 / 售卖。**
 > 本项目以 **GPL-3.0** 协议发布：任何使用、修改、衍生本项目代码的作品，都必须同样以 GPL-3.0 开源并公开完整源代码。
@@ -6,7 +6,7 @@
 
 ## 这是什么
 
-**i短剧** 是一款面向 **iOS / iPadOS（16.0+）**、**Android（8.0+ / 平板）** 与 **PC 桌面端（macOS / Windows，Rust + Flutter）** 的跨端**播放与阅读框架**。
+**资源包** 是一款面向 **iOS / iPadOS（16.0+）**、**Android（8.0+ / 平板）** 与 **PC 桌面端（macOS / Windows，Rust + Flutter）** 的跨端**播放与阅读框架**。
 
 > [!IMPORTANT]
 > **App 本身只是一个空壳，不内置任何片源、书源、漫画源或频道，也不附带任何插件。**
@@ -18,13 +18,15 @@
 | 漫画插件（`.idjplugin`） | 首页「漫画」板块、条漫阅读 |
 | TVBox 配置（单仓 / 多仓） | 底栏「TVBox」页（点播 + 直播） |
 | 本地 `TXT` / `EPUB`、阅读（Legado）书源 | 首页「小说」板块、听书与视频书 |
+| RSS / Atom / OPML、`type=rss` 插件 | 「RSS 阅读」、文章流、全文、收藏、朗读与后台刷新 |
+| `type=tool` 工具插件 | Recipe、原生小程序、受控 Web 工具、文件与流式任务 |
 | Telegram 公开频道 | 首页「频道」板块 |
 
 ## 核心能力
 
 - **插件系统（idj1）**
   - 单文件 JS 插件，运行在 QuickJS 沙箱中：只能访问 manifest 声明的域名，禁止内网 / IP 直连，脚本安装时固定 SHA-256，可选 Ed25519 作者签名。
-  - 支持 `video` / `shortdrama` / `comic` / `live` 四类插件，支持订阅列表、手动粘贴、链接导入与 M3U 频道列表转换。
+  - 支持 `video` / `shortdrama` / `comic` / `live` / `music` / `novel` / `rss` / `tool` 插件，支持订阅列表、手动粘贴、链接导入与 M3U 频道列表转换。
   - 插件规范见 [`docs/plugins/SPEC_ZH.md`](docs/plugins/SPEC_ZH.md)。
 - **TVBox 配置**：CMS、T4、JS（drpy / CatVod）、Python、JAR 站点，解析、嗅探、弹幕、字幕、直播与 EPG / 回看；点播与直播共用统一的详情页和播放器。JAR 在 Android 本机运行，iOS 通过局域网桥接已配对的 Android 设备（详见 [`docs/unified-player-tvbox.md`](docs/unified-player-tvbox.md)）。
 - **小说与有声阅读**：本地 `TXT` / `EPUB` 导入与阅读书源规则，仿真 / 平滑翻页、滚动阅读、字体与主题切换、离线缓存、听书朗读与视频书播放。
@@ -48,7 +50,7 @@
 
 - **iOS**：未签名 `.ipa`（最低 iOS 16，需巨魔 TrollStore 或自签工具侧载）。
 - **Android**：已签名 `.apk`（位于对应版本的 `*-android` Release，支持应用内检查更新与覆盖安装）。
-- **macOS (Apple Silicon)**：`.dmg` 镜像，拖入「应用程序」即可；首次运行如遇未公证提示，在终端执行一次 `xattr -cr /Applications/i短剧.app`。
+- **macOS (Apple Silicon)**：`.dmg` 镜像，拖入「应用程序」即可；首次运行如遇未公证提示，在终端执行一次 `xattr -cr /Applications/资源包.app`。
 - **Windows (x64)**：绿色便携 `.zip`，解压后直接双击 `iduanju_desktop.exe` 运行。
 
 安装后请在「我的 → 插件 / TVBox 配置 / 小说 / Telegram 频道」中导入你自己的内容。**本仓库与 Releases 均不提供任何插件或源。**

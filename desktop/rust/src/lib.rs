@@ -11,12 +11,14 @@ pub mod net_proxy;
 pub mod novel;
 pub mod plugin_runtime;
 pub mod proxy;
+pub mod rss;
 pub mod season_parser;
 pub mod security;
 pub mod settings_patch;
 pub mod state;
 pub mod sync;
 pub mod telegram;
+pub mod tool;
 pub mod updater;
 
 use crate::models::RpcResponse;

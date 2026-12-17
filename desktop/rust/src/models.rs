@@ -13,6 +13,8 @@ pub enum PluginType {
     Live,
     Music,
     Novel,
+    Rss,
+    Tool,
 }
 
 impl PluginType {
@@ -23,6 +25,8 @@ impl PluginType {
             PluginType::Comic => &["detail", "pages"],
             PluginType::Live | PluginType::Music => &["play"],
             PluginType::Novel => &["detail", "chapters", "content"],
+            PluginType::Rss => &["feeds", "articles", "article"],
+            PluginType::Tool => &["catalog"],
         }
     }
 
@@ -34,6 +38,8 @@ impl PluginType {
             PluginType::Live => "直播",
             PluginType::Music => "音乐",
             PluginType::Novel => "小说",
+            PluginType::Rss => "RSS 阅读",
+            PluginType::Tool => "工具",
         }
     }
 }
