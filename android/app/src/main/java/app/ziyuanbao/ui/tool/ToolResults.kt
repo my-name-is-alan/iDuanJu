@@ -28,6 +28,9 @@ internal fun ToolResult(component: ToolComponent) {
         "code", "json", "diff" -> SelectionContainer(Modifier.fillMaxWidth().dsCard(16.dp)) {
             Text(component.text, color = c.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.padding(14.dp).testTag("tool_result"))
         }
+        "card" -> SelectionContainer(Modifier.fillMaxWidth()) {
+            Text(component.text, color = c.text, fontSize = 16.sp, lineHeight = 24.sp, modifier = Modifier.testTag("tool_result"))
+        }
         "table" -> Column(Modifier.fillMaxWidth().dsCard(16.dp).testTag("tool_result").padding(12.dp)) {
             val rows = component.props.optJSONArray("rows") ?: JSONArray()
             (0 until minOf(rows.length(), 500)).forEach { rowIndex ->

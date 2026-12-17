@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/resource_models.dart';
 import '../theme/doodle_kit.dart';
 import '../theme/idj_theme.dart';
+import '../widgets/tool_component_view.dart';
 
 class ToolsScreen extends StatefulWidget {
   final AppController ctrl;
@@ -118,7 +119,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
             TextButton(onPressed: ctrl.executeActiveTool, child: const Text('重试')),
           ])),
         ),
-        for (final component in ctrl.toolResultComponents) _result(c, component),
+        for (final component in ctrl.toolResultComponents) DesktopToolComponent(component: component),
       ]))),
     ]);
   }
@@ -144,19 +145,6 @@ class _ToolsScreenState extends State<ToolsScreen> {
       decoration: InputDecoration(labelText: label, hintText: input['placeholder']?.toString(), filled: true, fillColor: c.surface,
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(14))),
     ));
-  }
-
-  Widget _result(IdjColors c, Map<String, dynamic> component) {
-    final props = (component['props'] as Map? ?? const {}).cast<String, dynamic>();
-    final type = component['type']?.toString() ?? 'text';
-    final title = props['title']?.toString() ?? '';
-    final text = props['text']?.toString() ?? props['url']?.toString() ?? '';
-    return Padding(padding: const EdgeInsets.only(top: 16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (title.isNotEmpty) Text(title, style: TextStyle(color: c.secondary)),
-      if (type == 'image') Image.network(text, errorBuilder: (_, _, _) => const SizedBox.shrink())
-      else YMControlSurface(radius: 14, padding: const EdgeInsets.all(14), child: SizedBox(width: double.infinity,
-          child: SelectableText(text, style: TextStyle(color: c.text, fontFamily: type == 'json' || type == 'code' ? 'IdjMono' : null, height: 1.6)))),
-    ]));
   }
 
   Widget _toolCard(IdjColors c, AppController ctrl, DesktopToolInfo entry) {

@@ -369,8 +369,43 @@ recipe: {
 - 提取器：`jsonpath`、`css`、`xpath`、`regex`、`text`、`binary`、`chain`、`each`。CSS 支持 `text/html/attr/abs:href/abs:src` 和列表；Regex 可指定捕获组；Chain 最多 20 步，列表最多接受 5000 项。
 - `output.type` 支持 `text/code/json/table/cards/image/audio/video/file` 等宿主组件。分页必须准确返回 `nextCursor/nextOffset/hasMore`；没有新增内容时宿主停止翻页。
 - 网络仍由 `host.http` 同一域名白名单、跳转、Cookie、代理、超时、响应上限和 SSRF 防护执行。站点结构变化抛 `E_PARSE`，不能伪装成空结果；HTTP 错误、限流和登录沿用 `E_*`。
-- 公共查询接口的完整配方参考 `examples/plugins/tool-privacy-query/`：一个必填输入、URL 编码占位、JSONPath 全文提取和可复制的 JSON 输出。声明 `permissions.cloudflare=true` 时，站点人机验证沿用现有可见 WebView 流程，不在配方中绕过验证。
-- PC 端 Recipe 通过 `tool.catalog/execute/state/favorite/open/clear` 运行，支持必填校验、URL 编码、JSON/JSONPath、CSS、Regex、文本/代码/JSON/卡片/图片输出及历史管理；Native 与 Web 工具仍由各平台容器能力决定，插件应通过 `requiredCapabilities` 明确声明。
+- 公共查询接口的完整配方参考 `examples/plugins/tool-privacy-query/`：一个必填输入、URL 编码占位、JSONPath 全文提取和插件声明的原生字段卡片。声明 `permissions.cloudflare=true` 时，站点人机验证沿用现有可见 WebView 流程，不在配方中绕过验证。
+- PC 端 Recipe 通过 `tool.catalog/execute/state/favorite/open/clear` 运行，支持必填校验、URL 编码、JSON/JSONPath、CSS、Regex、通用组件规则及历史管理；Native 与 Web 工具仍由各平台容器能力决定，插件应通过 `requiredCapabilities` 明确声明。
+
+### Recipe 通用组件输出
+
+`output.type: "components"` 用于把结构化响应映射为宿主现有组件。组件类型、标题和样式属性都由插件规则提供，宿主不识别具体业务字段，也不会自动把整份响应 JSON 显示出来。
+
+```js
+output: {
+  type: 'components',
+  components: [
+    { component: 'badge', path: '$.code', equals: 0, text: '查询成功' },
+    { component: 'heading', text: '查询结果' },
+    {
+      component: 'card', path: '$.data.items', data: true,
+      bind: { title: '$.name' },
+      components: [
+        { component: 'text', bind: { text: '$.summary' } },
+        { component: 'image', alt: '封面', bind: { src: { path: '$.cover', default: '' } } },
+        { component: 'progress', bind: { value: '$.score' } },
+        { component: 'link', title: '打开原文', bind: { url: '$.url' } }
+      ]
+    },
+    { component: 'card', path: '$.data.tags', title: '标签', data: true, each: false, separator: '、' }
+  ],
+  empty: { component: 'empty', title: '没有查询到相关信息', text: '可更换内容后重试' }
+}
+```
+
+- `component`：选择下方 Native 组件清单中的任意组件。除 `component/id/path/equals/data/components/bind/each/separator` 外，规则中的其他字段原样进入组件 `props`，因此 `title/text/alt/rows/options/action/copy/share` 等现有及后续通用属性无需新增引擎分支。
+- `path`：从 `extract` 的结果中按 JSONPath 取值。数组默认逐项生成组件；`each: false` 时保留为一项，标量数组可用 `separator` 拼接为文本。空数组、空字符串和 `null` 不生成组件。
+- `equals`：仅在 `path` 取值与指定字符串、数字、布尔值或空值匹配时显示，适合状态徽标和条件内容。
+- `bind`：把任意组件属性绑定到 JSONPath，例如 `bind: { text: '$.name', src: '$.cover', value: '$.score' }`。路径相对于当前组件的数据项；写成 `{ path: '$.cover', default: '' }` 可提供缺省值。表格行、图表数据、选项等数组属性保持数组，不转成文本。
+- `components`：声明嵌套子组件，子规则以当前数据项为根节点，可组合卡片、分栏、列表、图片、表格、链接和操作按钮。
+- `data: true`：把该规则标记为实际结果。只有标记规则或其子孙规则产生内容时才视为有结果；静态标题和状态徽标不计入。没有实际内容时追加 `empty` 规则。
+- 未显式设置 `text` 时，标量取值会成为文本；对象不会序列化成 JSON 冒充文本，需通过 `bind` 明确选择字段。`copy/share` 默认开启，可在每条规则中覆盖。
+- 通用输出最多生成 2000 个节点，嵌套深度最多 32。插件可用工具的 `requiredComponents` 提前声明所需组件，供宿主做能力协商。
 
 ### Native 页面与动作
 

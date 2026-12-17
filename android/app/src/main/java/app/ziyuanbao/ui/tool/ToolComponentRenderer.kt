@@ -46,10 +46,18 @@ fun ToolComponentRenderer(
         return
     }
     when (component.type) {
-        "column", "list", "card" -> Column(
-            Modifier.fillMaxWidth().then(if (component.type == "card") Modifier.dsCard(18.dp) else Modifier).padding(if (component.type == "card") 14.dp else 0.dp),
+        "column", "list" -> Column(
+            Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) { component.children.forEach { ToolComponentRenderer(it, values, onValue, onAction) } }
+        "card" -> Column(
+            Modifier.fillMaxWidth().dsCard(18.dp).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (component.title.isNotBlank()) Text(component.title, color = c.secondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (component.children.isEmpty()) ToolResult(component)
+            else component.children.forEach { ToolComponentRenderer(it, values, onValue, onAction) }
+        }
         "row", "tabs", "pager", "grid" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             component.children.forEach { ToolComponentRenderer(it, values, onValue, onAction) }
         }

@@ -183,39 +183,206 @@ pub fn extract_result(recipe: &Value, body: &str, final_url: &str) -> Result<Val
     }
     let output = recipe.get("output").cloned().unwrap_or_else(|| json!({}));
     let output_type = output.get("type").and_then(|v| v.as_str()).unwrap_or("text");
-    let values = if let Value::Array(rows) = &value {
-        rows.iter().collect()
+    let components = if output_type == "components" {
+        structured_components(&output, &value)?
     } else {
-        vec![&value]
+        let values = if let Value::Array(rows) = &value {
+            rows.iter().collect()
+        } else {
+            vec![&value]
+        };
+        values
+            .into_iter()
+            .take(2000)
+            .map(|item| {
+                let text = match item {
+                    Value::Object(_) | Value::Array(_) => {
+                        serde_json::to_string_pretty(item).unwrap_or_default()
+                    }
+                    Value::String(text) => text.clone(),
+                    other => value_to_string(other),
+                };
+                let mut props = json!({
+                    "title": output.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                    "copy": output.get("copy").and_then(|v| v.as_bool()).unwrap_or(true),
+                    "share": output.get("share").and_then(|v| v.as_bool()).unwrap_or(true)
+                });
+                let kind = if matches!(output_type, "cards" | "list") {
+                    "card"
+                } else {
+                    output_type
+                };
+                if matches!(kind, "image" | "audio" | "video" | "file") {
+                    props["url"] = json!(text);
+                } else {
+                    props["text"] = json!(text);
+                }
+                json!({"type": kind, "props": props})
+            })
+            .collect()
     };
-    let components: Vec<Value> = values
-        .into_iter()
-        .take(2000)
-        .map(|item| {
-            let text = match item {
-                Value::Object(_) | Value::Array(_) => serde_json::to_string_pretty(item).unwrap_or_default(),
-                Value::String(text) => text.clone(),
-                other => value_to_string(other),
-            };
-            let mut props = json!({
-                "title": output.get("title").and_then(|v| v.as_str()).unwrap_or(""),
-                "copy": output.get("copy").and_then(|v| v.as_bool()).unwrap_or(true),
-                "share": output.get("share").and_then(|v| v.as_bool()).unwrap_or(true)
-            });
-            let kind = if matches!(output_type, "cards" | "list") {
-                "card"
-            } else {
-                output_type
-            };
-            if matches!(kind, "image" | "audio" | "video" | "file") {
-                props["url"] = json!(text);
-            } else {
-                props["text"] = json!(text);
+    let raw = if output_type == "components" {
+        Value::Null
+    } else {
+        value
+    };
+    Ok(json!({"components": components, "raw": raw, "hasMore": false}))
+}
+
+fn structured_components(output: &Value, root: &Value) -> Result<Vec<Value>, (String, String)> {
+    let empty = Vec::new();
+    let rules = output
+        .get("components")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&empty);
+    let (mut components, has_data) = build_components(rules, root, 0)?;
+    if !has_data {
+        if let Some(rule) = output.get("empty") {
+            components.extend(build_component(rule, root, 0)?.into_iter().map(|it| it.0));
+        }
+    }
+    components.truncate(2000);
+    Ok(components)
+}
+
+fn build_components(
+    rules: &[Value],
+    root: &Value,
+    depth: usize,
+) -> Result<(Vec<Value>, bool), (String, String)> {
+    if depth > 32 {
+        return Ok((Vec::new(), false));
+    }
+    let mut components = Vec::new();
+    let mut has_data = false;
+    for rule in rules.iter().take(2000) {
+        for (component, contains_data) in build_component(rule, root, depth)? {
+            has_data |= contains_data;
+            components.push(component);
+            if components.len() >= 2000 {
+                return Ok((components, has_data));
             }
-            json!({"type": kind, "props": props})
-        })
-        .collect();
-    Ok(json!({"components": components, "raw": value, "hasMore": false}))
+        }
+    }
+    Ok((components, has_data))
+}
+
+fn build_component(rule: &Value, root: &Value, depth: usize) -> Result<Vec<(Value, bool)>, (String, String)> {
+    let Some(rule) = rule.as_object() else {
+        return Ok(Vec::new());
+    };
+    let selected = if let Some(path) = rule.get("path").and_then(|v| v.as_str()) {
+        json_path(root.clone(), path)?
+    } else {
+        root.clone()
+    };
+    if (rule.contains_key("path") || rule.contains_key("bind")) && !has_content(&selected) {
+        return Ok(Vec::new());
+    }
+    if rule.get("equals").is_some_and(|expected| expected != &selected) {
+        return Ok(Vec::new());
+    }
+    let values = if rule.contains_key("path") && rule.get("each").and_then(|v| v.as_bool()).unwrap_or(true) {
+        if let Value::Array(rows) = selected {
+            rows
+        } else {
+            vec![selected]
+        }
+    } else {
+        vec![selected]
+    };
+    let mut result = Vec::new();
+    for item in values.into_iter().take(2000) {
+        if !has_content(&item) {
+            continue;
+        }
+        let mut props = Map::new();
+        for (key, value) in rule {
+            if !matches!(
+                key.as_str(),
+                "component"
+                    | "id"
+                    | "path"
+                    | "equals"
+                    | "data"
+                    | "components"
+                    | "bind"
+                    | "each"
+                    | "separator"
+            ) {
+                props.insert(key.clone(), value.clone());
+            }
+        }
+        props.entry("copy").or_insert_with(|| Value::Bool(true));
+        props.entry("share").or_insert_with(|| Value::Bool(true));
+        if let Some(bindings) = rule.get("bind").and_then(|v| v.as_object()) {
+            for (key, binding) in bindings {
+                let path = if let Some(path) = binding.as_str() {
+                    path
+                } else {
+                    binding.get("path").and_then(|v| v.as_str()).unwrap_or("")
+                };
+                let bound = json_path(item.clone(), path)?;
+                if has_content(&bound) {
+                    props.insert(key.clone(), bound);
+                } else if let Some(default) = binding.get("default") {
+                    props.insert(key.clone(), default.clone());
+                }
+            }
+        }
+        if !props.contains_key("text") {
+            if let Some(text) = component_text(
+                &item,
+                rule.get("separator").and_then(|v| v.as_str()).unwrap_or("、"),
+            ) {
+                props.insert("text".into(), json!(text));
+            }
+        }
+        let empty = Vec::new();
+        let child_rules = rule
+            .get("components")
+            .and_then(|v| v.as_array())
+            .unwrap_or(&empty);
+        let (children, children_have_data) = build_components(child_rules, &item, depth + 1)?;
+        let mut component = json!({
+            "type": rule.get("component").and_then(|v| v.as_str()).unwrap_or("text"),
+            "props": props,
+            "children": children,
+        });
+        if let Some(id) = rule.get("id") {
+            component["id"] = id.clone();
+        }
+        let has_data = rule.get("data").and_then(|v| v.as_bool()).unwrap_or(false) || children_have_data;
+        result.push((component, has_data));
+    }
+    Ok(result)
+}
+
+fn has_content(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::String(text) => !text.is_empty(),
+        Value::Array(rows) => !rows.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+        _ => true,
+    }
+}
+
+fn component_text(value: &Value, separator: &str) -> Option<String> {
+    match value {
+        Value::Null | Value::Object(_) => None,
+        Value::Array(rows) => {
+            let text = rows
+                .iter()
+                .take(2000)
+                .filter(|it| !matches!(it, Value::Null | Value::Object(_) | Value::Array(_)))
+                .map(value_to_string)
+                .collect::<Vec<_>>()
+                .join(separator);
+            (!text.is_empty()).then_some(text)
+        }
+        _ => Some(value_to_string(value)),
+    }
 }
 
 fn extract_value(rule: &Value, body: &str, final_url: &str) -> Result<Value, (String, String)> {
@@ -497,6 +664,67 @@ mod tests {
             .unwrap()
             .contains("names"));
         assert_eq!(prepare_request(&recipe, &Map::new()).unwrap_err().0, "E_INPUT");
+    }
+
+    #[test]
+    fn renders_structured_fields_and_empty_state() {
+        let recipe = json!({
+            "request": {"url": "https://privacy.aiuys.com/api/query"},
+            "extract": {"type": "jsonpath", "rule": "$"},
+            "output": {
+                "type": "components",
+                "components": [
+                    {"component": "badge", "path": "$.code", "equals": 0, "text": "查询成功"},
+                    {"component": "heading", "text": "查询结果"},
+                    {"component": "card", "id": "qq", "path": "$.data.qq_numbers", "title": "QQ 号码", "data": true}
+                ],
+                "empty": {"component": "empty", "title": "没有查询到相关信息"}
+            }
+        });
+        let result = extract_result(
+            &recipe,
+            r#"{"code":0,"data":{"qq_numbers":["2308817010"]}}"#,
+            "https://privacy.aiuys.com/api/query",
+        )
+        .unwrap();
+        assert_eq!(result["components"][2]["props"]["text"], "2308817010");
+        assert!(!result.to_string().contains("qq_numbers"));
+        let empty = extract_result(
+            &recipe,
+            r#"{"code":0,"data":{"qq_numbers":[]}}"#,
+            "https://privacy.aiuys.com/api/query",
+        )
+        .unwrap();
+        assert!(empty["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|it| it["type"] == "empty"));
+    }
+
+    #[test]
+    fn binds_arbitrary_props_and_nested_components() {
+        let recipe = json!({
+            "extract": {"type": "jsonpath", "rule": "$"},
+            "output": {"type": "components", "components": [{
+                "component": "card", "path": "$.items", "data": true,
+                "bind": {"title": "$.name"},
+                "components": [
+                    {"component": "text", "bind": {"text": "$.name"}},
+                    {"component": "image", "alt": "封面", "bind": {"src": "$.cover"}},
+                    {"component": "progress", "bind": {"value": "$.score"}},
+                    {"component": "link", "title": "打开", "bind": {"url": "$.target"}}
+                ]
+            }]}
+        });
+        let result = extract_result(&recipe, r#"{"items":[{"name":"甲","cover":"https://example.com/a.png","score":0.5,"target":"https://example.com/a"}]}"#, "https://example.com").unwrap();
+        let card = &result["components"][0];
+        assert_eq!(card["props"]["title"], "甲");
+        assert_eq!(card["children"][0]["props"]["text"], "甲");
+        assert_eq!(card["children"][1]["props"]["src"], "https://example.com/a.png");
+        assert_eq!(card["children"][2]["props"]["value"], 0.5);
+        assert_eq!(card["children"][3]["props"]["url"], "https://example.com/a");
+        assert!(result["raw"].is_null());
     }
 
     #[test]

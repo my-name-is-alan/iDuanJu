@@ -43,6 +43,22 @@ class ToolWorkspaceUiTest {
     }
 
     @Test
+    fun structuredCardShowsLabelAndValue() {
+        composeRule.setContent {
+            IdjTheme {
+                ToolWorkspaceContent(
+                    page = ToolPage("查询", listOf(
+                        ToolComponent("card", id = "qq", props = JSONObject().put("title", "QQ 号码").put("text", "2308817010")),
+                    )),
+                    values = emptyMap(), onValue = { _, _ -> }, onAction = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("QQ 号码").assertIsDisplayed()
+        composeRule.onNodeWithText("2308817010").assertIsDisplayed()
+    }
+
+    @Test
     fun inputAndExecuteRenderResult() {
         composeRule.setContent {
             var values by remember { mutableStateOf<Map<String, Any?>>(emptyMap()) }

@@ -57,8 +57,10 @@ object ToolRecipeEngine {
             )?.toString().toBoolean()
             else -> nextCursor != null
         }
-        val components = output(recipe.optJSONObject("output") ?: JSONObject(), extracted)
-        return ToolResult(components, extracted, nextCursor, pagination?.optLong("nextOffset")?.takeIf { it >= 0 }, hasMore)
+        val outputRule = recipe.optJSONObject("output") ?: JSONObject()
+        val components = output(outputRule, extracted)
+        val raw = if (outputRule.optString("type") == "components") null else extracted
+        return ToolResult(components, raw, nextCursor, pagination?.optLong("nextOffset")?.takeIf { it >= 0 }, hasMore)
     }
 
     private fun request(raw: JSONObject, values: Map<String, Any?>, state: Map<String, Any?>, settings: Map<String, Any?>, env: Map<String, Any?>): ToolRequest {
@@ -155,9 +157,92 @@ object ToolRecipeEngine {
         }
     }
 
+    private data class ComponentBuild(val component: ToolComponent, val hasData: Boolean)
+
+    private fun structuredOutput(rule: JSONObject, value: Any?): List<ToolComponent> {
+        val built = buildComponents(rule.optJSONArray("components") ?: JSONArray(), value, 0)
+        val components = built.map { it.component }.toMutableList()
+        if (built.none { it.hasData }) {
+            rule.optJSONObject("empty")?.let { empty ->
+                components += buildComponent(empty, value, 0).map { it.component }
+            }
+        }
+        return components.take(2000)
+    }
+
+    private fun buildComponents(rules: JSONArray, root: Any?, depth: Int): List<ComponentBuild> {
+        if (depth > 32) return emptyList()
+        val result = mutableListOf<ComponentBuild>()
+        for (index in 0 until minOf(rules.length(), 2000)) {
+            val rule = rules.optJSONObject(index) ?: continue
+            result += buildComponent(rule, root, depth)
+            if (result.size >= 2000) break
+        }
+        return result.take(2000)
+    }
+
+    private fun buildComponent(rule: JSONObject, root: Any?, depth: Int): List<ComponentBuild> {
+        val path = rule.optString("path")
+        val selected = if (rule.has("path")) {
+            ToolExtractors.extract(JSONObject().put("type", "jsonpath").put("rule", path), root, "")
+        } else root
+        if ((rule.has("path") || rule.has("bind")) && !selected.hasContent()) return emptyList()
+        if (rule.has("equals") && !jsonEquals(selected, rule.opt("equals"))) return emptyList()
+        val values = if (rule.has("path") && selected is JSONArray && rule.optBoolean("each", true)) {
+            (0 until minOf(selected.length(), 2000)).map { selected.opt(it) }
+        } else listOf(selected)
+        return values.mapNotNull { item ->
+            if (!item.hasContent()) return@mapNotNull null
+            val props = JSONObject()
+            rule.keys().forEach { key ->
+                if (key !in setOf("component", "id", "path", "equals", "data", "components", "bind", "each", "separator")) {
+                    props.put(key, rule.opt(key))
+                }
+            }
+            if (!props.has("copy")) props.put("copy", true)
+            if (!props.has("share")) props.put("share", true)
+            rule.optJSONObject("bind")?.let { bindings ->
+                bindings.keys().forEach { key ->
+                    val binding = bindings.opt(key)
+                    val bindingPath = if (binding is JSONObject) binding.optString("path") else binding?.toString().orEmpty()
+                    val bound = ToolExtractors.extract(JSONObject().put("type", "jsonpath").put("rule", bindingPath), item, "")
+                    when {
+                        bound.hasContent() -> props.put(key, bound)
+                        binding is JSONObject && binding.has("default") -> props.put(key, binding.opt("default"))
+                    }
+                }
+            }
+            if (!props.has("text")) componentText(item, rule.optString("separator", "、"))?.let { props.put("text", it) }
+            val children = buildComponents(rule.optJSONArray("components") ?: JSONArray(), item, depth + 1)
+            val component = ToolComponent(
+                type = rule.optString("component", "text").ifBlank { "text" },
+                id = rule.optString("id"),
+                props = props,
+                children = children.map { it.component },
+            )
+            ComponentBuild(component, rule.optBoolean("data") || children.any { it.hasData })
+        }
+    }
+
+    private fun jsonEquals(actual: Any?, expected: Any?): Boolean = when {
+        actual == null || actual == JSONObject.NULL -> expected == null || expected == JSONObject.NULL
+        actual is Number && expected is Number -> actual.toDouble() == expected.toDouble()
+        else -> actual.toString() == expected.toString()
+    }
+
+    private fun componentText(value: Any?, separator: String): String? = when (value) {
+        null, JSONObject.NULL -> null
+        is JSONObject -> null
+        is JSONArray -> (0 until minOf(value.length(), 2000)).mapNotNull { index ->
+            value.opt(index).takeUnless { it is JSONObject || it is JSONArray || it == JSONObject.NULL }?.toString()
+        }.joinToString(separator).ifBlank { null }
+        else -> value.toString()
+    }
+
     private fun output(rule: JSONObject, value: Any?): List<ToolComponent> {
-        if (!value.hasContent()) return emptyList()
         val type = rule.optString("type", "text").ifBlank { "text" }
+        if (type == "components") return structuredOutput(rule, value)
+        if (!value.hasContent()) return emptyList()
         val props = JSONObject()
             .put("title", rule.optString("title").take(2000))
             .put("copy", rule.optBoolean("copy", true))
