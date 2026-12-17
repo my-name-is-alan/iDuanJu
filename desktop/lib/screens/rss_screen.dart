@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/resource_models.dart';
 import '../theme/doodle_kit.dart';
 import '../theme/idj_theme.dart';
+import '../widgets/desktop_resource_page.dart';
 
 class RssScreen extends StatefulWidget {
   final AppController ctrl;
@@ -23,7 +24,8 @@ class _RssScreenState extends State<RssScreen> {
   Widget build(BuildContext context) {
     final c = context.idj;
     final ctrl = widget.ctrl;
-    return ColoredBox(
+    return DesktopResourcePage(
+      child: ColoredBox(
       color: c.bg,
       child: Column(
         children: [
@@ -52,6 +54,7 @@ class _RssScreenState extends State<RssScreen> {
                   ]),
           ),
         ],
+      ),
       ),
     );
   }

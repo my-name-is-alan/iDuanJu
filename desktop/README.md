@@ -1,4 +1,4 @@
-# i短剧 (iDuanJu) PC 桌面端（Rust Core + Flutter Desktop）
+# 资源包 (iDuanJu) PC 桌面端（Rust Core + Flutter Desktop）
 
 面向 **macOS / Windows / Linux** 的纯净插件驱动桌面影音中心（GPL-3.0，零内置第三方片源，不含小说模块）。
 

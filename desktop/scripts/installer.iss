@@ -14,12 +14,12 @@
 
 [Setup]
 AppId={{8E92D67B-4B6A-4F8C-9E3A-1D2E5F8A7C01}
-AppName=i短剧
+AppName=资源包
 AppVersion={#AppVersion}
-AppVerName=i短剧 {#AppVersion}
+AppVerName=资源包 {#AppVersion}
 AppPublisher=iDuanJu
 DefaultDirName={localappdata}\iDuanJu
-DefaultGroupName=i短剧
+DefaultGroupName=资源包
 AllowNoIcons=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -50,11 +50,11 @@ Name: "desktopicon"; Description: "创建桌面快捷方式 (Create a desktop sh
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\i短剧"; Filename: "{app}\iduanju_desktop.exe"
-Name: "{autodesktop}\i短剧"; Filename: "{app}\iduanju_desktop.exe"; Tasks: desktopicon
+Name: "{autoprograms}\资源包"; Filename: "{app}\iduanju_desktop.exe"
+Name: "{autodesktop}\资源包"; Filename: "{app}\iduanju_desktop.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\iduanju_desktop.exe"; Description: "立即启动 i短剧"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\iduanju_desktop.exe"; Description: "立即启动 资源包"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\iduanju_desktop.exe"; Flags: nowait skipifnotsilent
 
 [UninstallDelete]

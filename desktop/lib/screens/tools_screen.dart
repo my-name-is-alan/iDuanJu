@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/resource_models.dart';
 import '../theme/doodle_kit.dart';
 import '../theme/idj_theme.dart';
+import '../widgets/desktop_resource_page.dart';
 import '../widgets/tool_component_view.dart';
 
 class ToolsScreen extends StatefulWidget {
@@ -25,7 +26,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
   Widget build(BuildContext context) {
     final c = context.idj;
     final ctrl = widget.ctrl;
-    return ColoredBox(color: c.bg, child: Column(children: [
+    return DesktopResourcePage(child: ColoredBox(color: c.bg, child: Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
         child: Row(children: [
@@ -40,7 +41,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
         VerticalDivider(width: 1, color: c.hairline),
         Expanded(child: _workspace(c, ctrl)),
       ])),
-    ]));
+    ])));
   }
 
   Widget _library(IdjColors c, AppController ctrl) {
