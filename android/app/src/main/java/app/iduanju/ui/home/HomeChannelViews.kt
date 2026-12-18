@@ -109,6 +109,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.IdjApp
+import app.iduanju.core.home.ModuleFolder
+import app.iduanju.core.home.ModuleSystem
+import app.iduanju.core.home.NavModule
 import app.iduanju.core.hongguo.HGRankGenre
 import app.iduanju.core.hongguo.HGRankSub
 import app.iduanju.core.hongguo.HGSeries
@@ -126,18 +129,18 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 「筛选」 and the channel chevron open the same 频道 sheet. */
+/** 「筛选」按钮打开同一个模块管理 sheet。 */
 internal val HomeChannelSheetOpen = mutableStateOf(false)
 
-/** Sub-tab chosen from the 频道 sheet, per home page label. */
+/** Sub-tab chosen from the 模块 sheet, per home page label. */
 object HomeSubSel { val map = androidx.compose.runtime.mutableStateMapOf<String, Int>() }
-/** One-shot request from another tab (我的 → Telegram 频道 / 漫画) to show a home source page. */
+/** One-shot request from another tab (我的 → 漫画) to show a home source page. */
 object HomeJump { var label by androidx.compose.runtime.mutableStateOf<String?>(null) }
 
 private enum class HomeChannelBucket(val label: String) {
-    SHORTDRAMA("短剧插件"),
-    VIDEO("长视频插件"),
-    BUILTIN("内置与功能"),
+    SHORTDRAMA("短剧"),
+    VIDEO("影视"),
+    BUILTIN("内置"),
     OTHER("其他片源"),
 }
 
@@ -219,7 +222,7 @@ internal fun ChannelSheet(
         }
     }
 
-    GlassBottomSheet(onDismiss, title = "频道管理", doneText = "完成", scroll = true) {
+    GlassBottomSheet(onDismiss, title = "模块管理", doneText = "完成", scroll = true) {
         Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ChannelOverviewStrip(
                 visibleCount = visibleItems.size,
@@ -243,11 +246,11 @@ internal fun ChannelSheet(
             ContinuityCapsuleTabs(
                 items = listOf(false, true),
                 selected = manageMode,
-                label = { if (it) "顶栏排序 (${visibleItems.size})" else "频道工作台 (${allItems.size})" },
+                label = { if (it) "顶栏排序 (${visibleItems.size})" else "模块工作台 (${allItems.size})" },
                 onSelect = { manageMode = it },
             )
 
-            GlassSearchField(search, { search = it }, Modifier.fillMaxWidth(), placeholder = "搜索频道、片源或分组…")
+            GlassSearchField(search, { search = it }, Modifier.fillMaxWidth(), placeholder = "搜索模块、片源或分组…")
 
             if (!manageMode) {
                 ChannelWorkbenchBody(
@@ -362,6 +365,8 @@ private fun ChannelStatTile(
             .background(if (active) c.accentSoft else c.card)
             .border(0.8.dp, if (active) c.accentLine else c.cardBorder, shape)
             .clickable(onClick = onClick)
+            // U19：iOS 无同款，复用可见文案作 label。
+            .semantics { contentDescription = "$label $value$suffix" }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
@@ -418,6 +423,7 @@ private fun ChannelWorkbenchBody(
                         if (anyCollapsed) collapsedBuckets.clear()
                         else { collapsedBuckets.clear(); collapsedBuckets.addAll(activeBuckets) }
                     }
+                    .semantics { contentDescription = if (anyCollapsed) "全展开" else "全收起" }
                     .padding(horizontal = 9.dp, vertical = 5.dp),
             ) {
                 Text(if (anyCollapsed) "全展开" else "全收起", color = c.secondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
@@ -432,7 +438,7 @@ private fun ChannelWorkbenchBody(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(Icons.Outlined.FilterAltOff, null, tint = c.tertiary, modifier = Modifier.size(24.dp))
-            Text("没有匹配的频道或片源", color = c.secondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("没有匹配的模块或片源", color = c.secondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             PillButton("重置筛选", small = true, height = 32.dp, onClick = onResetFilter)
         }
     } else {
@@ -452,13 +458,15 @@ private fun ChannelWorkbenchBody(
                             if (shorts.size >= 2) settings.createFolder("短剧", "bolt", shorts)
                             if (videos.size >= 2) settings.createFolder("影视", "film", videos)
                         }
+                        .semantics { contentDescription = "按类型一键建组" }
                         .padding(horizontal = 9.dp, vertical = 4.dp),
                 ) {
                     Text("按类型一键建组", color = c.secondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.width(6.dp))
                 Box(
-                    Modifier.clip(CircleShape).background(c.accent).clickable { wbCreating = true }.padding(horizontal = 10.dp, vertical = 4.dp),
+                    Modifier.clip(CircleShape).background(c.accent).clickable { wbCreating = true }
+                        .semantics { contentDescription = "新建组" }.padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text("+ 新建组", color = c.onAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 }
@@ -470,7 +478,8 @@ private fun ChannelWorkbenchBody(
                     items(settings.homeFolders, key = { it.id }) { f ->
                         Row(
                             Modifier.clip(CircleShape).background(c.card).border(0.8.dp, c.cardBorder, CircleShape)
-                                .clickable { wbEditingFolder = f }.padding(horizontal = 11.dp, vertical = 5.dp),
+                                .clickable { wbEditingFolder = f }
+                                .semantics { contentDescription = "编辑文件夹 ${f.name}" }.padding(horizontal = 11.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(folderIconVector(f.icon, f.locked), null, tint = c.accent, modifier = Modifier.size(13.dp))
@@ -516,6 +525,7 @@ private fun ChannelWorkbenchBody(
                                 if (isCollapsed) collapsedBuckets.remove(bk) else collapsedBuckets.add(bk)
                             }
                         }
+                        .semantics { contentDescription = "${bk.label}，点击${if (isCollapsed) "展开" else "收起"}" }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -551,6 +561,7 @@ private fun ChannelWorkbenchBody(
                             modifier = Modifier.clip(CircleShape)
                                 .background(if (targetHide) c.glass else tint.copy(alpha = 0.15f))
                                 .clickable { settings.setHomeHiddenBatch(hideableKeys, targetHide) }
+                                .semantics { contentDescription = if (targetHide) "全收起" else "全放回" }
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
@@ -571,7 +582,8 @@ private fun ChannelWorkbenchBody(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Row(
-                                Modifier.weight(1f).heightIn(min = 40.dp).clickable { onPickKey(item.key, null) },
+                                Modifier.weight(1f).heightIn(min = 40.dp).clickable { onPickKey(item.key, null) }
+                                    .semantics { contentDescription = item.label },
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
@@ -600,10 +612,12 @@ private fun ChannelWorkbenchBody(
                             if (!isHidden && item.key != firstVisibleKey && visibleItems.size > 1) {
                                 Box(
                                     Modifier.size(30.dp).clip(CircleShape).background(c.glass)
-                                        .clickable { onPinToTop(item.key) },
+                                        .clickable { onPinToTop(item.key) }
+                                        // U19：label 放到可点击节点上，图标置 null，避免 TalkBack 同一文案读两遍。
+                                        .semantics { contentDescription = "置顶 ${item.label}" },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Rounded.VerticalAlignTop, "置顶 ${item.label}", tint = c.secondary, modifier = Modifier.size(15.dp))
+                                    Icon(Icons.Rounded.VerticalAlignTop, null, tint = c.secondary, modifier = Modifier.size(15.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
                             }
@@ -623,7 +637,7 @@ private fun ChannelWorkbenchBody(
             val p = page.target as? HomeSource ?: return@forEach
             val subs: List<String> = when (p) {
                 HomeSource.huangguo -> listOf("视频站", "App 源")
-                HomeSource.ai -> p.subs().map { it.subLabel } + if (IdjApp.instance.settings.adultUnlocked) listOf("黄果 AI 站") else emptyList()
+                HomeSource.ai -> p.subs().map { it.subLabel } + if (IdjApp.instance.settings.showHuangguo) listOf("黄果 AI 站") else emptyList()
                 HomeSource.hongguo -> p.subs().map { it.subLabel }
                 else -> emptyList()
             }
@@ -644,14 +658,20 @@ private fun ChannelWorkbenchBody(
         }
     }
 
-    // Collapsible feature & navigation switches
-    val enabledFeatureCount = listOf(
-        settings.showChannelsTab, settings.showMangaTab, settings.showNovelTab,
-        settings.showMusicTab,
-    ).count { it }
+    // U30：功能模块与应用（取代旧“功能频道与导航开关”）：底部导航模块按文件夹分组，
+    // 点按开关控制底部导航显示；首页/我的固定显示；文件夹可新建/重命名/删空/移入移出/↑↓排序。
+    // 短剧文件夹是首页片源分组（上方“短剧”分组与顶栏文件夹），不在导航模块文件夹里。
+    val navFolders = settings.navModuleFolders
+    val navHidden = settings.navHiddenModules
+    val visibleNavCount = NavModule.entries.count { it.fixed || it.key !in navHidden }
+    val collapsedModuleFolders = remember { mutableStateListOf<String>() }
+    var showNewModuleFolder by remember { mutableStateOf(false) }
+    var renamingModuleFolder by remember { mutableStateOf<ModuleFolder?>(null) }
+    var moveMenuKey by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().dsCard(16.dp)) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onToggleFeaturesExpanded).padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().clickable(onClick = onToggleFeaturesExpanded)
+                .semantics { contentDescription = "功能模块与应用" }.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -665,10 +685,10 @@ private fun ChannelWorkbenchBody(
                 Icon(Icons.Outlined.Tune, null, tint = c.secondary, modifier = Modifier.size(15.dp))
             }
             Spacer(Modifier.width(9.dp))
-            Text("功能频道与导航开关", color = c.text, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+            Text("功能模块与应用", color = c.text, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(7.dp))
             Text(
-                "$enabledFeatureCount/6",
+                "$visibleNavCount/6",
                 color = c.secondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -678,14 +698,194 @@ private fun ChannelWorkbenchBody(
         }
         if (featuresExpanded) {
             Hairline(Modifier.padding(start = 12.dp))
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SheetTile("频道", settings.showChannelsTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowChannelsTab(!settings.showChannelsTab) }
-                    SheetTile("漫画", settings.showMangaTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowMangaTab(!settings.showMangaTab) }
-                    SheetTile("底部小说", settings.showNovelTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowNovelTab(!settings.showNovelTab) }
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "开关控制底部导航栏显示；隐藏后对应页面仍可从这里或搜索进入。首页与我的固定显示。",
+                    color = c.tertiary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+                NavModule.entries.filter { it.fixed }.forEach { m ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(c.accent))
+                        Text(m.label, color = c.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Text(
+                            if (m.key == "home") "首位 · 固定" else "末位 · 固定",
+                            color = c.secondary,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.clip(CircleShape).background(c.glass).padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                 }
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SheetTile("底部音乐", settings.showMusicTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowMusicTab(!settings.showMusicTab) }
+                navFolders.forEachIndexed { fi, folder ->
+                    val collapsed = folder.id in collapsedModuleFolders
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.glass)
+                            .border(0.8.dp, c.cardBorder, RoundedCornerShape(12.dp)).padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.weight(1f).clickable {
+                                    if (collapsed) collapsedModuleFolders.remove(folder.id) else collapsedModuleFolders.add(folder.id)
+                                }.semantics { contentDescription = "${folder.name}，点击${if (collapsed) "展开" else "收起"}" },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    if (collapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Outlined.ExpandMore,
+                                    null, tint = c.secondary, modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.Outlined.Folder, null, tint = c.accent, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(folder.name, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(6.dp))
+                                Text("${folder.moduleKeys.size}", color = c.secondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            }
+                            if (fi > 0) {
+                                Box(
+                                    Modifier.size(28.dp).clip(CircleShape)
+                                        .clickable { settings.updateNavFolders(ModuleSystem.moveFolder(navFolders, folder.id, up = true)) }
+                                        .semantics { contentDescription = "上移文件夹 ${folder.name}" },
+                                    contentAlignment = Alignment.Center,
+                                ) { Icon(Icons.Rounded.KeyboardArrowUp, null, tint = c.secondary, modifier = Modifier.size(16.dp)) }
+                            }
+                            if (fi < navFolders.lastIndex) {
+                                Box(
+                                    Modifier.size(28.dp).clip(CircleShape)
+                                        .clickable { settings.updateNavFolders(ModuleSystem.moveFolder(navFolders, folder.id, up = false)) }
+                                        .semantics { contentDescription = "下移文件夹 ${folder.name}" },
+                                    contentAlignment = Alignment.Center,
+                                ) { Icon(Icons.Rounded.KeyboardArrowDown, null, tint = c.secondary, modifier = Modifier.size(16.dp)) }
+                            }
+                            Box(
+                                Modifier.size(28.dp).clip(CircleShape)
+                                    .clickable { renamingModuleFolder = folder }
+                                    .semantics { contentDescription = "重命名文件夹 ${folder.name}" },
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Outlined.Edit, null, tint = c.secondary, modifier = Modifier.size(14.dp)) }
+                            if (folder.moduleKeys.isEmpty()) {
+                                Box(
+                                    Modifier.size(28.dp).clip(CircleShape)
+                                        .clickable { settings.updateNavFolders(ModuleSystem.deleteFolder(navFolders, folder.id)) }
+                                        .semantics { contentDescription = "删除空文件夹 ${folder.name}" },
+                                    contentAlignment = Alignment.Center,
+                                ) { Icon(Icons.Outlined.Delete, null, tint = c.danger, modifier = Modifier.size(14.dp)) }
+                            }
+                        }
+                        if (!collapsed) {
+                            folder.moduleKeys.forEachIndexed { mi, key ->
+                                val module = NavModule.byKey(key) ?: return@forEachIndexed
+                                val shown = key !in navHidden
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (shown) c.ok else c.tertiary))
+                                    Text(
+                                        module.label,
+                                        color = if (shown) c.text else c.secondary,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (mi > 0) {
+                                        Box(
+                                            Modifier.size(28.dp).clip(CircleShape)
+                                                .clickable { settings.updateNavFolders(ModuleSystem.moveWithinFolder(navFolders, folder.id, key, up = true)) }
+                                                .semantics { contentDescription = "上移 ${module.label}" },
+                                            contentAlignment = Alignment.Center,
+                                        ) { Icon(Icons.Rounded.KeyboardArrowUp, null, tint = c.secondary, modifier = Modifier.size(16.dp)) }
+                                    }
+                                    if (mi < folder.moduleKeys.lastIndex) {
+                                        Box(
+                                            Modifier.size(28.dp).clip(CircleShape)
+                                                .clickable { settings.updateNavFolders(ModuleSystem.moveWithinFolder(navFolders, folder.id, key, up = false)) }
+                                                .semantics { contentDescription = "下移 ${module.label}" },
+                                            contentAlignment = Alignment.Center,
+                                        ) { Icon(Icons.Rounded.KeyboardArrowDown, null, tint = c.secondary, modifier = Modifier.size(16.dp)) }
+                                    }
+                                    Box {
+                                        Text(
+                                            "移至",
+                                            color = c.secondary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.clip(CircleShape).background(c.card)
+                                                .border(0.8.dp, c.cardBorder, CircleShape)
+                                                .clickable { moveMenuKey = key }
+                                                .semantics { contentDescription = "把 ${module.label} 移到其他文件夹" }
+                                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                                        )
+                                        DropdownMenu(
+                                            expanded = moveMenuKey == key,
+                                            onDismissRequest = { moveMenuKey = null },
+                                        ) {
+                                            navFolders.filter { it.id != folder.id }.forEach { target ->
+                                                DropdownMenuItem(
+                                                    text = { Text("移至「${target.name}」") },
+                                                    onClick = {
+                                                        moveMenuKey = null
+                                                        settings.updateNavFolders(ModuleSystem.moveToFolder(navFolders, key, target.id))
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                    GlassSwitch(shown, { settings.setNavModuleHidden(key, !it) }, label = "底部导航显示 ${module.label}")
+                                }
+                            }
+                        }
+                    }
+                }
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.accent)
+                        .clickable { showNewModuleFolder = true }
+                        .semantics { contentDescription = "新建模块文件夹" }.padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("+ 新建文件夹", color = c.onAccent, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+    if (showNewModuleFolder) {
+        var draft by remember { mutableStateOf("") }
+        GlassDialog({ showNewModuleFolder = false }, title = "新建文件夹") {
+            Text("新建模块文件夹", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            GlassTextField(draft, { draft = it }, placeholder = "文件夹名称（如：追剧、音乐）")
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                GlassButton("取消", Modifier.weight(1f), ButtonTone.Glass) { showNewModuleFolder = false }
+                GlassButton("创建", Modifier.weight(1f), ButtonTone.Tinted) {
+                    if (draft.isNotBlank()) {
+                        settings.updateNavFolders(ModuleSystem.createFolder(navFolders, draft))
+                        showNewModuleFolder = false
+                    }
+                }
+            }
+        }
+    }
+    renamingModuleFolder?.let { folder ->
+        var draft by remember(folder.id) { mutableStateOf(folder.name) }
+        GlassDialog({ renamingModuleFolder = null }, title = "重命名文件夹") {
+            Text("重命名文件夹", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            GlassTextField(draft, { draft = it }, placeholder = "文件夹名称")
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                GlassButton("取消", Modifier.weight(1f), ButtonTone.Glass) { renamingModuleFolder = null }
+                GlassButton("保存", Modifier.weight(1f), ButtonTone.Tinted) {
+                    if (draft.isNotBlank()) {
+                        settings.updateNavFolders(ModuleSystem.renameFolder(navFolders, folder.id, draft))
+                        renamingModuleFolder = null
+                    }
                 }
             }
         }
@@ -838,7 +1038,7 @@ private fun ChannelOrderBody(
                                             },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Icon(Icons.Rounded.VerticalAlignTop, "置顶 $label", tint = c.secondary, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.VerticalAlignTop, null, tint = c.secondary, modifier = Modifier.size(16.dp))
                                     }
                                 }
                                 if (entry is HomeTopEntry.Source && entry.page.canHideFromHome) {
@@ -847,7 +1047,7 @@ private fun ChannelOrderBody(
                                             .pressClick(0.92f, label = "从首页收起 $label") { settings.setHomeHidden(entry.page.key, true) },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Icon(Icons.Rounded.VisibilityOff, "从首页收起 $label", tint = c.secondary, modifier = Modifier.size(17.dp))
+                                        Icon(Icons.Rounded.VisibilityOff, null, tint = c.secondary, modifier = Modifier.size(17.dp))
                                     }
                                 }
                                 Box(
@@ -873,12 +1073,13 @@ private fun ChannelOrderBody(
             }
         }
     } else {
-        Text("当前筛选下没有首页显示的频道", color = c.tertiary, fontSize = 13.5.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp))
+        Text("当前筛选下没有首页显示的模块", color = c.tertiary, fontSize = 13.5.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp))
     }
 
     if (hiddenItems.isNotEmpty()) {
         Row(
-            Modifier.fillMaxWidth().dsCard(14.dp).clickable(onClick = onJumpToHiddenWorkbench).padding(horizontal = 13.dp, vertical = 11.dp),
+            Modifier.fillMaxWidth().dsCard(14.dp).clickable(onClick = onJumpToHiddenWorkbench)
+                .semantics { contentDescription = "另有 ${hiddenItems.size} 个已收起，去工作台按分类管理" }.padding(horizontal = 13.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -896,7 +1097,7 @@ private fun SheetTile(text: String, on: Boolean, modifier: Modifier, onClick: ()
     Box(modifier.pressClick(0.97f, onClick = onClick).clip(RoundedCornerShape(12.dp))
         .background(if (on) c.text else c.glass)
         .border(0.9.dp, if (on) c.accent.copy(alpha = 0.55f) else c.hairline, RoundedCornerShape(12.dp))
-        .semantics { selected = on }.heightIn(min = 44.dp).padding(horizontal = 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        .semantics { selected = on; contentDescription = text }.heightIn(min = 44.dp).padding(horizontal = 6.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
         Text(text, color = if (on) c.bg else c.text, fontSize = 14.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
             textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
@@ -1023,11 +1224,6 @@ internal fun ChannelBar(
                                 }
                                 HorizontalDivider()
                                 when (entry.page.target) {
-                                    HomeSource.channels -> DropdownMenuItem(
-                                        text = { Text("关闭「频道」入口", color = c.danger) },
-                                        leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
-                                        onClick = { menuToken = null; settings.updateShowChannelsTab(false); onToast("已关闭「频道」入口") },
-                                    )
                                     HomeSource.manga -> DropdownMenuItem(
                                         text = { Text("关闭「漫画」入口", color = c.danger) },
                                         leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
@@ -1200,7 +1396,8 @@ internal fun FolderMemberStrip(
         item(key = "manage_folder_btn") {
             Box(
                 Modifier.clip(CircleShape).background(c.card).border(0.8.dp, c.cardBorder, CircleShape)
-                    .clickable(onClick = onManageFolder).padding(horizontal = 10.dp, vertical = 5.dp),
+                    .clickable(onClick = onManageFolder)
+                    .semantics { contentDescription = "管理文件夹" }.padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text("+ 管理", color = c.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -1245,7 +1442,8 @@ internal fun HomeFolderEditorDialog(
                 Box(
                     Modifier.clip(CircleShape).background(if (on) c.accent else c.card)
                         .border(0.8.dp, if (on) c.accent else c.cardBorder, CircleShape)
-                        .clickable { icon = ic }.padding(horizontal = 10.dp, vertical = 5.dp),
+                        .clickable { icon = ic }
+                        .semantics { contentDescription = "图标：$lb"; selected = on }.padding(horizontal = 10.dp, vertical = 5.dp),
                 ) {
                     Text(lb, color = if (on) c.onAccent else c.secondary, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
                 }
@@ -1254,7 +1452,8 @@ internal fun HomeFolderEditorDialog(
             Box(
                 Modifier.clip(CircleShape).background(if (locked) c.accentSoft else c.card)
                     .border(0.8.dp, if (locked) c.accent else c.cardBorder, CircleShape)
-                    .clickable { locked = !locked }.padding(horizontal = 10.dp, vertical = 5.dp),
+                    .clickable { locked = !locked }
+                    .semantics { contentDescription = if (locked) "隐私锁已开启，点击关闭" else "隐私锁已关闭，点击开启" }.padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text(if (locked) "隐私锁: 开" else "隐私锁: 关", color = if (locked) c.accent else c.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -1270,7 +1469,7 @@ internal fun HomeFolderEditorDialog(
                 Row(
                     Modifier.fillMaxWidth().clickable {
                         if (checked) selectedKeys.remove(item.key) else selectedKeys.add(item.key)
-                    }.padding(vertical = 8.dp, horizontal = 4.dp),
+                    }.semantics { contentDescription = item.label + if (checked) "，已选中" else "，未选中" }.padding(vertical = 8.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(if (checked) "✓ " else "○ ", color = if (checked) c.accent else c.tertiary, fontWeight = FontWeight.Bold)
@@ -1331,7 +1530,8 @@ private fun ChannelTab(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .semantics { contentDescription = "home.channel.$label" },
+            .semantics { contentDescription = label; selected = on }
+            .testTag("home.channel.$label"),
         contentAlignment = Alignment.BottomStart,
     ) {
         Box(

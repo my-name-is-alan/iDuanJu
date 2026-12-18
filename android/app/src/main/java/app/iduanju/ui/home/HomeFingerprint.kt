@@ -79,4 +79,8 @@ internal fun homePrefsFingerprint(st: SettingsStore): List<String> = listOf(
     "tabs=" + listOf(
         st.showChannelsTab, st.showMangaTab, st.showNovelTab, st.showMusicTab,
     ).joinToString(","),
+    // U30：底部导航模块（顺序 + 文件夹分组 + 隐藏集）也进指纹。
+    "nav=" + st.visibleNavModules().joinToString(",") + "|" + st.navModuleFolders.joinToString(";") {
+        "${it.id}:${it.name}:${it.moduleKeys.joinToString(",")}"
+    },
 )

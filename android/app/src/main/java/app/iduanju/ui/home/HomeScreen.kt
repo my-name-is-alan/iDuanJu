@@ -1,10 +1,5 @@
 package app.iduanju.ui.home
 
-import android.app.Activity
-import android.app.KeyguardManager
-import android.content.Context
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
@@ -134,8 +129,8 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Mirrors iOS HomeSource / HomeTab (HomeView.swift). */
-enum class HomeSource(val label: String) { hongguo("红果"), huangguo("黄果"), ai("AI剧"), channels("频道"), manga("漫画"), novel("小说") }
+/** Mirrors iOS HomeSource / HomeTab (HomeView.swift). U30：频道模块已删除。 */
+enum class HomeSource(val label: String) { hongguo("红果"), huangguo("黄果"), ai("AI剧"), manga("漫画"), novel("小说") }
 
 sealed class HomeTab(val subLabel: String) {
     data class Hongguo(val g: HGRankGenre) : HomeTab(
@@ -371,20 +366,16 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
             // header: compact single-row bar on Expanded tablets (72dp rail has top search), 2-row bar on compact/medium.
             if (!immersive) Column(Modifier.dsPinned(pinned, haze).padding(top = 6.dp)) {
                 val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-                val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
-                val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
-                var pendingAuthAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-                val credentialLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.StartActivityForResult(),
-                ) { result ->
-                    val action = pendingAuthAction
-                    pendingAuthAction = null
-                    if (result.resultCode == Activity.RESULT_OK) {
-                        action?.invoke()
-                    } else {
-                        homeToast = "身份验证未通过，文件夹保持锁定"
-                    }
-                }
+                val hasCustomModules = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
+                val moduleBtnLabel = if (hasCustomModules) "模块 · ${allManageable.size}" else "模块"
+                // U15：设备验证改走共用的 rememberDeviceAuth（与原 requireDeviceAuth
+                // 同一套 Keyguard 模式、同一套提示文案），供文件夹锁与片源锁两处复用。
+                val deviceAuth = rememberDeviceAuth(
+                    onUnavailable = { homeToast = it },
+                    onFailed = { homeToast = "身份验证未通过，文件夹保持锁定" },
+                )
+                fun requireDeviceAuth(title: String, desc: String, onVerified: () -> Unit) =
+                    deviceAuth(title, desc, onVerified)
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val obs = LifecycleEventObserver { _, event ->
@@ -394,22 +385,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                     }
                     lifecycleOwner.lifecycle.addObserver(obs)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
-                }
-                fun requireDeviceAuth(title: String, desc: String, onVerified: () -> Unit) {
-                    val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                    @Suppress("DEPRECATION")
-                    val intent = if (km?.isDeviceSecure == true) {
-                        km.createConfirmDeviceCredentialIntent(title, desc)
-                    } else {
-                        null
-                    }
-                    if (intent != null) {
-                        pendingAuthAction = onVerified
-                        credentialLauncher.launch(intent)
-                    } else {
-                        homeToast = "设备未设置锁屏密码，已直接通过验证"
-                        onVerified()
-                    }
                 }
                 fun enterFolder(f: app.iduanju.data.HomeFolder, members: List<HomePageRef>) {
                     if (members.any { it.key == current.key }) {
@@ -480,13 +455,13 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         Row(
                             Modifier.height(38.dp)
                                 .ymControlSurface(CircleShape, floating = true)
-                                .testTag("home.filter").pressClick(label = "筛选与全部频道") { HomeChannelSheetOpen.value = true }
+                                .testTag("home.filter").pressClick(label = "筛选与全部模块") { HomeChannelSheetOpen.value = true }
                                 .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Filled.FilterList, null, tint = if (hasCustomChannels) c.accent else c.secondary, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Filled.FilterList, null, tint = if (hasCustomModules) c.accent else c.secondary, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text(channelBtnLabel, color = c.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(moduleBtnLabel, color = c.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
                     activeFolderEntry?.let { fe ->
@@ -543,13 +518,13 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                                 .height(42.dp)
                                 .ymControlSurface(CircleShape, floating = true)
                                 .testTag("home.filter")
-                                .pressClick(label = "筛选与全部频道") { HomeChannelSheetOpen.value = true }
+                                .pressClick(label = "筛选与全部模块") { HomeChannelSheetOpen.value = true }
                                 .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Filled.FilterList, null, tint = if (hasCustomChannels) c.accent else c.secondary, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Filled.FilterList, null, tint = if (hasCustomModules) c.accent else c.secondary, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text(channelBtnLabel, color = c.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(moduleBtnLabel, color = c.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -697,8 +672,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         HomeSource.huangguo -> app.iduanju.huangguo.HuangguoFeedPage(onOpenDetail)
                         HomeSource.manga -> app.iduanju.manga.MangaHomePage(onOpenManga)
                         HomeSource.novel -> app.iduanju.novel.NovelScreen(onBack = {}, embedded = true, onFullScreenChange = { novelFullScreen = it })
-                        HomeSource.channels -> app.iduanju.tg.ChannelFeedPage(onPlay)
-                        HomeSource.ai -> AiPage(onOpenDetail)
+                                                HomeSource.ai -> AiPage(onOpenDetail)
                         else -> FeedPage(target as HomeSource, onOpenDetail)
                     }
                 }
@@ -716,7 +690,7 @@ private fun HomePluginsEmptyPage() {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             EmptyState(
                 "暂未安装片源插件",
-                note = "App 保持纯净，不内置第三方片源与插件。请前往「我的 → 插件」导入 .idjplugin 插件包或添加订阅，也可向右滑动使用频道、漫画与小说。",
+                note = "App 保持纯净，不内置第三方片源与插件。请前往「我的 → 插件」导入 .idjplugin 插件包或添加订阅，也可向右滑动使用漫画。",
                 icon = Icons.Filled.FilterList,
             )
             GlassButton("前往安装插件") { go("plugins") }
@@ -749,7 +723,7 @@ private fun MobileOnboardingSheet(
         listOf(
             Triple(Icons.Rounded.Add, "零内置纯净空壳", "不内置任何第三方源，支持导入 .idjplugin 沙箱插件与订阅链接。"),
             Triple(Icons.Rounded.Refresh, "与 PC / iOS 100% 备份互通", "支持导出或导入 .idjbackup 备份与 WebDAV 双向同步，一键复刻片源、进度与音乐库。"),
-            Triple(Icons.Rounded.DragHandle, "频道拖动排序与收起", "点击首页右上角「频道」，长按行或直接按住右侧 ≡ 拖动排序、收起不常用频道。"),
+            Triple(Icons.Rounded.DragHandle, "模块拖动排序与收起", "点击首页右上角「模块」，长按行或直接按住右侧 ≡ 拖动排序、收起不常用模块。"),
             Triple(Icons.Rounded.Tune, "全局播放偏好与影音体验", "可在设置中固定默认倍速与弹幕外观，同时畅享漫画、小说与译梦聚合音乐。"),
         )
     }
@@ -820,7 +794,8 @@ private fun MobileOnboardingSheet(
 /** iOS AI剧: 红果 AI剧 | 黄果 AI 站 (the latter only behind the adult gate). */
 @Composable
 private fun AiPage(onOpen: (String) -> Unit) {
-    if (!IdjApp.instance.settings.adultUnlocked) { FeedPage(HomeSource.ai, onOpen); return }
+    // U14：AI剧页的黄果 AI 站只看黄果分开关（总开关 AND 黄果分开关）。
+    if (!IdjApp.instance.settings.showHuangguo) { FeedPage(HomeSource.ai, onOpen); return }
     val aiTabs = remember { listOf("红果 AI剧", "黄果 AI 站") }
     val sel = (HomeSubSel.map[HomeSource.ai.label] ?: 0).coerceIn(0, 1)
     val metrics = LocalLayoutMetrics.current

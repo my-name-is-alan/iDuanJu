@@ -83,8 +83,7 @@ internal fun homeTopBarEntries(allManageable: List<HomePageRef> = allManageableH
 /** All enabled sources/features eligible for Home, including folded ones, in user's persisted custom order. */
 internal fun allManageableHomePages(): List<HomePageRef> {
     val app = IdjApp.instance
-    val adult = app.settings.adultUnlocked
-    fun built(s: HomeSource, kind: HomePageKind = HomePageKind.FEATURE) = HomePageRef(s.name, s.label, s, kind)
+    val adult = app.settings.adultVisible
     val dynamicSources = buildList {
         app.plugins.visible(adult).filter { it.type == "video" || it.type == "shortdrama" }
             .forEach { add(HomePageRef("plugin:" + it.id, it.name, it, HomePageKind.PLUGIN)) }
@@ -92,8 +91,7 @@ internal fun allManageableHomePages(): List<HomePageRef> {
     val raw = buildList {
         if (dynamicSources.isEmpty()) add(HomePageRef("empty-plugins", "发现", "empty-plugins", HomePageKind.FEATURE))
         else addAll(dynamicSources)
-        if (app.settings.showChannelsTab) add(built(HomeSource.channels, HomePageKind.FEATURE))
-        if (app.settings.showMangaTab) add(built(HomeSource.manga, HomePageKind.FEATURE))
+        // U30：频道模块已删除（TG 频道与下载管理一并删除）；漫画已移到底部导航，不再占首页顶栏。
     }
     val byKey = raw.associateBy { it.key }
     return app.settings.orderedKeys(raw.map { it.key }).mapNotNull { byKey[it] }
