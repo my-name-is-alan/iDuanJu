@@ -27,6 +27,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -335,7 +338,7 @@ fun GlassTabBar(
                                 Modifier.clickable {
                                     focusManager.clearFocus()
                                     onCloseSearch()
-                                }
+                                }.semantics { contentDescription = "关闭搜索" }
                             } else {
                                 Modifier
                             },
@@ -364,7 +367,9 @@ fun GlassTabBar(
                                                 else -> Modifier.clip(PillShape)
                                             },
                                         )
-                                        .clickable { onSelect(i) },
+                                        .clickable { onSelect(i) }
+                                        // U19：iOS RootTabView 以 tab 标题作 accessibilityLabel + isSelected。
+                                        .semantics { contentDescription = label; selected = on },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -402,7 +407,9 @@ fun GlassTabBar(
                             .glassSurface(shape = PillShape, backdrop = backdrop, shadowRadius = 18.dp, activeOverlay = if (searchSelected) c.accent.copy(alpha = if (c.dark) 0.06f else 0.04f) else Color.Transparent)
                             .clickable {
                                 if (!searchSelected) onSearch?.invoke() else searchDockState?.isTyping = true
-                            },
+                            }
+                            // U19：iOS NavSearchButton accessibilityLabel "搜索"。
+                            .semantics { contentDescription = "搜索" },
                         contentAlignment = Alignment.Center,
                     ) {
                         if (t < 0.38f && !searchSelected) {
@@ -512,7 +519,9 @@ fun GlassNavigationRail(
                         .fillMaxWidth()
                         .height(54.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .clickable { onSelect(i) },
+                        .clickable { onSelect(i) }
+                        // U19：与 GlassTabBar 的 tab 同款文案（iOS RootTabView 以标题作 label）。
+                        .semantics { contentDescription = label; selected = on },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {

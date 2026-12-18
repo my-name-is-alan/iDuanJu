@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -707,7 +708,7 @@ fun ToneChip(title: String, on: Boolean, neutral: Boolean = false, small: Boolea
         .clip(CircleShape).background(fill)
         .then(if (on) Modifier.border(0.9.dp, borderCol, CircleShape) else Modifier.dashedCapsuleBorder(c.hairline, width = 0.9.dp, dash = 4.5.dp, gap = 3.5.dp))
         .pressClick(0.97f, enabled, onClick = onClick)
-        .semantics { selected = on }
+        .semantics { selected = on; contentDescription = title + (count?.let { " $it" } ?: "") }
         .testTag("chip.$title")
         .heightIn(min = if (small) 28.dp else 32.dp).padding(horizontal = if (small) 12.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -835,7 +836,7 @@ fun SectionHeader2(title: String, note: String? = null, inset: Dp = 16.dp, modif
     Row(modifier.fillMaxWidth().padding(horizontal = inset), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         DoodleSparkle(c.accent, size = 11.dp)
         Column {
-            Text(title, color = c.text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+            Text(title, color = c.text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.semantics { heading() })
             androidx.compose.foundation.Canvas(Modifier.size(24.dp, 4.dp)) {
                 val p = androidx.compose.ui.graphics.Path().apply {
                     moveTo(1f, size.height * 0.7f)
