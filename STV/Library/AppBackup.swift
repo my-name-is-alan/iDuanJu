@@ -116,6 +116,9 @@ enum AppBackup {
             var pinnedSearchSources: [String]? = nil
             var showChannelsTab: Bool? = nil
             var showMangaTab: Bool? = nil
+            var showDiscoverTab: Bool? = nil
+            var showFavoritesTab: Bool? = nil
+            var showHistoryTab: Bool? = nil
             var showNovelTab: Bool? = nil
             var showMusicTab: Bool? = nil
             var showTVBoxTab: Bool? = nil
@@ -1211,6 +1214,9 @@ enum AppBackup {
             pinnedSearchSources: gate.pinnedSearchSources,
             showChannelsTab: gate.showChannelsTab,
             showMangaTab: gate.showMangaTab,
+            showDiscoverTab: gate.showDiscoverTab,
+            showFavoritesTab: gate.showFavoritesTab,
+            showHistoryTab: gate.showHistoryTab,
             showNovelTab: gate.showNovelTab,
             showMusicTab: gate.showMusicTab,
             showTVBoxTab: nil,
@@ -1705,6 +1711,9 @@ enum AppBackup {
             }
             if let v = hp.showChannelsTab { writeBoolDefaultIfChanged(v, current: gate.showChannelsTab, key: "stv.home.showChannels", into: d) }
             if let v = hp.showMangaTab { writeBoolDefaultIfChanged(v, current: gate.showMangaTab, key: "stv.home.showManga", into: d) }
+            if let v = hp.showDiscoverTab { writeBoolDefaultIfChanged(v, current: gate.showDiscoverTab, key: "stv.home.showDiscover", into: d) }
+            if let v = hp.showFavoritesTab { writeBoolDefaultIfChanged(v, current: gate.showFavoritesTab, key: "stv.home.showFavorites", into: d) }
+            if let v = hp.showHistoryTab { writeBoolDefaultIfChanged(v, current: gate.showHistoryTab, key: "stv.home.showHistory", into: d) }
             if let v = hp.showNovelTab { writeBoolDefaultIfChanged(v, current: gate.showNovelTab, key: "stv.home.showNovel", into: d) }
             if let v = hp.showMusicTab { writeBoolDefaultIfChanged(v, current: gate.showMusicTab, key: "stv.home.showMusic", into: d) }
             if let v = hp.adultChannels { writeBoolDefaultIfChanged(v, current: gate.adultChannels, key: "stv.sources.adultChannels", into: d) }

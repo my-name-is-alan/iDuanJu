@@ -59,8 +59,11 @@ struct SourcesView: View {
                         .accessibilityIdentifier("sources.bottomTabOrder")
                         DSToggleRow("显示「频道」标签", isOn: Binding(get: { gate.showChannelsTab }, set: { gate.setShowChannelsTab($0) }), icon: "paperplane")
                         DSToggleRow("显示「漫画」标签", isOn: Binding(get: { gate.showMangaTab }, set: { gate.setShowMangaTab($0) }), icon: "book")
+                        DSToggleRow("底部导航显示「找剧」", isOn: Binding(get: { gate.showDiscoverTab }, set: { gate.setShowDiscoverTab($0) }), icon: "square.grid.2x2", subtitle: "在底部导航栏显示找剧入口，底栏最多显示 5 个")
                         DSToggleRow("底部导航显示「小说」", isOn: Binding(get: { gate.showNovelTab }, set: { gate.setShowNovelTab($0) }), icon: "text.book.closed", subtitle: "在底部导航栏（平板侧栏）显示独立小说入口，与音乐平级")
                         DSToggleRow("底部导航显示「音乐」", isOn: Binding(get: { gate.showMusicTab }, set: { gate.setShowMusicTab($0) }), icon: "music.note", subtitle: "在底部导航栏（平板侧栏）显示独立音乐入口")
+                        DSToggleRow("底部导航显示「收藏」", isOn: Binding(get: { gate.showFavoritesTab }, set: { gate.setShowFavoritesTab($0) }), icon: "heart", subtitle: "在底部导航栏显示收藏入口，底栏最多显示 5 个")
+                        DSToggleRow("底部导航显示「历史」", isOn: Binding(get: { gate.showHistoryTab }, set: { gate.setShowHistoryTab($0) }), icon: "clock.arrow.circlepath", subtitle: "在底部导航栏显示观看历史入口，底栏最多显示 5 个")
                     }
                     DSSection("插件", separatorInset: 58) {
                         DSLinkRow("插件管理", route: Route.plugins, icon: "puzzlepiece.extension", subtitle: "导入 .idjplugin 插件、订阅与账号登录")
