@@ -20,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
@@ -86,7 +85,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** The root tab pages: they cross-fade, everything else is pushed. */
-private val RootRoutes = setOf("home", "category", "music", "novel", "profile")
+private val RootRoutes = setOf("home", "category", "music", "novel", "manga", "profile")
 
 /** Lets deep rows (继续观看 · 全部) open a route without threading callbacks through every page. */
 val LocalNavigate = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
@@ -132,26 +131,22 @@ fun RootScreen(initialRoute: String? = null) {
         kotlinx.coroutines.delay(1_500)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.iduanju.ui.player.PlayerWarmup.run() }
     }
-    val showMusicTab = app.iduanju.IdjApp.instance.settings.showMusicTab
-    val showNovelTab = app.iduanju.IdjApp.instance.settings.showNovelTab
-    val tabRoutes = remember(showMusicTab, showNovelTab) {
-        buildList {
-            add("home")
-            add("category")
-            if (showMusicTab) add("music")
-            if (showNovelTab) add("novel")
-            add("profile")
-        }
-    }
+    // U30：底部导航按“功能模块与应用”里的模块状态渲染（首页首位、我的末位，
+    // 中间按文件夹顺序、跳过隐藏项）；隐藏后对应页面仍可从模块管理进入。
+    val settings = app.iduanju.IdjApp.instance.settings
+    val visibleModules = settings.visibleNavModules()
+    val showMusicTab = settings.showMusicTab
+    val showNovelTab = settings.showNovelTab
+    val tabRoutes = remember(visibleModules) { visibleModules.toList() }
     var tab by remember { mutableIntStateOf(0) }
     var novelImmersive by remember { mutableStateOf(false) }
     val back = nav.currentBackStackEntryAsState().value
     val route = back?.destination?.route ?: "home"
     val activeTab = tabRoutes.indexOf(route).takeIf { it >= 0 } ?: tab.coerceIn(0, (tabRoutes.size - 1).coerceAtLeast(0))
     LaunchedEffect(activeTab) { tab = activeTab }
-    LaunchedEffect(showMusicTab, showNovelTab) {
+    LaunchedEffect(visibleModules) {
         val cur = nav.currentBackStackEntry?.destination?.route
-        if ((!showMusicTab && cur == "music") || (!showNovelTab && cur == "novel")) {
+        if (cur != null && cur in setOf("category", "music", "novel", "manga") && cur !in tabRoutes) {
             nav.navigate("home") {
                 popUpTo(nav.graph.id) { inclusive = true }
                 launchSingleTop = true
@@ -171,23 +166,30 @@ fun RootScreen(initialRoute: String? = null) {
         }
         val musicPlayer = app.iduanju.IdjApp.instance.musicPlayer
         val showChromeNav = atRoot && !((route == "home" || route == "novel") && novelImmersive)
-        val navItems = buildList<Pair<String, @Composable (Boolean) -> Unit>> {
-            add("首页" to { on -> YMTabIcon(YMTabGlyph.HOME, size = 21.dp, active = on) })
-            add("找剧" to { on -> YMTabIcon(YMTabGlyph.DISCOVER, size = 21.dp, active = on) })
-            if (showMusicTab) {
-                add("音乐" to { on -> YMTabIcon(YMTabGlyph.MUSIC, size = 21.dp, active = on) })
-            }
-            if (showNovelTab) {
-                add("小说" to { on ->
+        // U30：底部导航项与 tabRoutes 同源（模块顺序）；图标与旧版一致，漫画用 MenuBook。
+        val navItems = tabRoutes.map { r ->
+            when (r) {
+                "home" -> "首页" to { on: Boolean -> YMTabIcon(YMTabGlyph.HOME, size = 21.dp, active = on) }
+                "category" -> "找剧" to { on: Boolean -> YMTabIcon(YMTabGlyph.DISCOVER, size = 21.dp, active = on) }
+                "music" -> "音乐" to { on: Boolean -> YMTabIcon(YMTabGlyph.MUSIC, size = 21.dp, active = on) }
+                "novel" -> "小说" to { on: Boolean ->
                     Icon(
                         Icons.Filled.MenuBook,
                         contentDescription = null,
                         tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
                         modifier = Modifier.size(21.dp),
                     )
-                })
+                }
+                "manga" -> "漫画" to { on: Boolean ->
+                    Icon(
+                        Icons.AutoMirrored.Filled.MenuBook,
+                        contentDescription = null,
+                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                else -> "我的" to { on: Boolean -> YMTabIcon(YMTabGlyph.PROFILE, size = 21.dp, active = on) }
             }
-            add("我的" to { on -> YMTabIcon(YMTabGlyph.PROFILE, size = 21.dp, active = on) })
         }
         val goHome: () -> Unit = {
             if (nav.currentBackStackEntry?.destination?.route != "home" && !nav.popBackStack("home", inclusive = false)) {
@@ -213,7 +215,7 @@ fun RootScreen(initialRoute: String? = null) {
             tab = tabRoutes.indexOf(nav.currentBackStackEntry?.destination?.route).takeIf { it >= 0 } ?: i
         }
 
-        // "home/<source>" (我的 → Telegram 频道 / 漫画) switches to the 首页 tab and shows that source page.
+        // "home/<source>"（旧版“我的 → 漫画”走 home/manga，现直接走 manga Tab；U30 已删频道）。
         val navigate: (String) -> Unit = { r ->
             val targetTabIdx = tabRoutes.indexOf(r)
             if (targetTabIdx >= 0) {
@@ -221,8 +223,11 @@ fun RootScreen(initialRoute: String? = null) {
             } else if (r == "home/music") {
                 val musicIdx = tabRoutes.indexOf("music")
                 if (musicIdx >= 0) onSelectTab(musicIdx) else nav.navigate("music")
+            } else if (r == "home/manga") {
+                val mangaIdx = tabRoutes.indexOf("manga")
+                if (mangaIdx >= 0) onSelectTab(mangaIdx) else nav.navigate("manga")
             } else if (r.startsWith("home/")) {
-                app.iduanju.ui.home.HomeJump.label = mapOf("channels" to "频道", "manga" to "漫画")[r.removePrefix("home/")]
+                // 已删的 home/<source>（如 home/channels）不再跳转，直接回首页。
                 tab = 0
                 goHome()
             } else nav.navigate(r)
@@ -375,43 +380,9 @@ fun RootScreen(initialRoute: String? = null) {
                                 }
                             }
                         composable("profile") { ProfileScreen(onOpenDetail = { nav.navigate(Routes.detail(it)) }) }
-                        composable("tg/tdlib") {
-                            app.iduanju.tg.TDLibSettingsScreen(
-                                onBack = { nav.popBackStack() },
-                                onOpenChat = { chatId, title ->
-                                    nav.navigate("tg/chat/$chatId/" + android.net.Uri.encode(title))
-                                },
-                            )
-                        }
-                        composable(
-                            "tg/chat/{chatId}/{title}",
-                            arguments = listOf(
-                                navArgument("chatId") { type = NavType.LongType },
-                                navArgument("title") { type = NavType.StringType },
-                            ),
-                        ) { e ->
-                            val args = requireNotNull(e.arguments)
-                            app.iduanju.tg.TDChatScreen(
-                                chatId = args.getLong("chatId"),
-                                title = android.net.Uri.decode(args.getString("title").orEmpty()),
-                                onBack = { nav.popBackStack() },
-                                onPlay = { sid -> nav.navigate(Routes.player(sid, 1)) },
-                            )
-                        }
-                        composable(
-                            "tg/preview/{username}?msgId={msgId}",
-                            arguments = listOf(
-                                navArgument("username") { type = NavType.StringType },
-                                navArgument("msgId") { type = NavType.IntType; defaultValue = 0 },
-                            ),
-                        ) { e ->
-                            val args = requireNotNull(e.arguments)
-                            app.iduanju.tg.TGChannelPreviewScreen(
-                                username = android.net.Uri.decode(args.getString("username").orEmpty()),
-                                focusMsgId = args.getInt("msgId"),
-                                onBack = { nav.popBackStack() },
-                                onPlay = { sid -> nav.navigate(Routes.player(sid, 1)) },
-                            )
+                        // U30：漫画成为底部导航模块（独立 Tab；首页顶栏的漫画入口随之取消）。
+                        composable("manga") {
+                            app.iduanju.manga.MangaHomePage(onOpen = { nav.navigate("manga/" + android.net.Uri.encode(it)) })
                         }
                         composable("webdav") { app.iduanju.ui.profile.WebDAVSyncScreen(onBack = { nav.popBackStack() }) }
                         composable("hongguo-login") { app.iduanju.ui.profile.HongguoLoginScreen(onBack = { nav.popBackStack() }) }
