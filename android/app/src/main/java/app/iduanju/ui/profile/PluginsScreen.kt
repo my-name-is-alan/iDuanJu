@@ -112,7 +112,7 @@ fun PluginsScreen(onBack: () -> Unit) {
     val c = IdjThemeColors
     val ia = IdjApp.instance
     val store = ia.plugins
-    val adult = ia.settings.adultUnlocked
+    val adult = ia.settings.adultVisible
     val accounts = ia.pluginAccounts
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -131,6 +131,8 @@ fun PluginsScreen(onBack: () -> Unit) {
     var allowInsecure by remember { mutableStateOf(store.allowInsecureImports) }
     var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
     var confirmBatchDelete by remember { mutableStateOf(false) }
+    /** U12: update whose new version asks for more permissions — shown in a confirm dialog first. */
+    var pendingPermissionUpdate by remember { mutableStateOf<Pair<PluginStore.PendingInstall, String>?>(null) }
     var loginPluginId by remember { mutableStateOf<String?>(null) }
     var viewingLogPlugin by remember { mutableStateOf<Pair<String, String>?>(null) }
     var managingDomainsPlugin by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -158,6 +160,7 @@ fun PluginsScreen(onBack: () -> Unit) {
         busy = true; message = null
         scope.launch {
             try { report(withContext(Dispatchers.IO) { work() }, null) }
+            catch (e: PluginStore.PluginPermissionChangeException) { pendingPermissionUpdate = e.pending to e.origin }
             catch (e: PluginException) { report(null, e.friendly) }
             catch (e: Exception) { report(null, e.message ?: "失败") }
             busy = false
@@ -483,6 +486,21 @@ fun PluginsScreen(onBack: () -> Unit) {
                 batchMode = false
                 confirmBatchDelete = false
                 report("已批量卸载 $n 个插件", null)
+            },
+        )
+    }
+    // U12: iOS PendingInstall permission prompt — the update is only applied after the user confirms.
+    pendingPermissionUpdate?.let { (pending, origin) ->
+        val m = pending.bundle.manifest
+        GlassConfirm(
+            onDismissRequest = { pendingPermissionUpdate = null },
+            title = "更新「${m.name}」需要新的权限",
+            message = "新版本 v${m.version} 申请了以下权限，确认后才会更新：\n" +
+                (pending.diff?.describeLines()?.joinToString("\n") ?: ""),
+            confirmText = "仍要更新",
+            onConfirm = {
+                pendingPermissionUpdate = null
+                run { val r = store.commitInstall(pending, origin); "已安装「${r.name}」${r.version}" }
             },
         )
     }
@@ -823,7 +841,9 @@ private fun LazyListScope.channelWorkbenchItems(
                         else -> "支持账号登录"
                     }
                     val subText = listOfNotNull(
-                        "v${p.version} · ${originLabel(p.origin)} · ${if (p.enabled) "已启用" else "已停用"}",
+                        "v${p.version} · ${originLabel(p.origin)} · ${if (p.enabled) "已启用" else "已停用"}" +
+                            // U21: 未固定签名公钥的插件（无签名旧插件 / M3U 导入）明确标注。
+                            if (p.signedBy == null) " · 未签名" else "",
                         updatePair?.second?.version?.let { "可更新至 v$it" },
                         accountPart,
                     ).joinToString("\n")

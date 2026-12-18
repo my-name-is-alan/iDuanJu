@@ -25,8 +25,6 @@ fun LicensesScreen(onBack: () -> Unit) {
         license("Kotlin · kotlinx.coroutines", "Apache License 2.0 · JetBrains", null)
         license("QuickJS", "MIT License", "插件脚本运行时（经 QuickJS 包装库），沙箱封装为本应用代码。")
         license("Gson 2.11.0", "Apache License 2.0 · Google Inc.", "JSON 序列化库，未修改；来源 github.com/google/gson。")
-        if (app.iduanju.tg.TDEngineFactory.available) license("TDLib 1.8.71 (tdlib-android)", "Boost Software License 1.0",
-            "Telegram 官方原生客户端库（经 Maven Central 社区 CI 预编译 AAR io.github.tdlib-android:core:0.1.4，源码来自 github.com/tdlib/td）；仅在用户自行填写 api_id / api_hash 并主动登录后启用，应用不内置任何凭据。")
         license("Rhino 1.7.15", "Mozilla Public License 2.0", "小说书源脚本引擎，未修改；来源 github.com/mozilla/rhino，许可随安装包 assets/licenses 分发。")
         license("hongguo-open-player", "GPL-3.0-only · zfdang (commit 3f687c5)",
             "红果播放签名（Argus 551 / Ladon）参考其 src/server/native/argus.js 移植，与 iOS 实现逐字节一致。")
@@ -34,7 +32,7 @@ fun LicensesScreen(onBack: () -> Unit) {
             "当前 Medusa 封装移植自 get_video_streaming，KS/自定义变换源自 OpenHongguo，已按原生合成向量验证。源码、修改范围和许可见仓库 THIRD_PARTY_NOTICES.md。")
         license("UAV-Downloader · yt-dlp · JMComic-Crawler-Python", "Apache-2.0 · Unlicense · MIT",
             "部分站点解析与 18comic 图片还原算法参考这些项目，代码为独立实现。")
-        license("MangaDex API · 包子漫画 · Telegram 网页预览", null, "漫画与频道解析均为本应用独立实现；MangaDex 只请求全年龄 / 轻度分级内容。")
+        license("MangaDex API · 包子漫画", null, "漫画解析均为本应用独立实现；MangaDex 只请求全年龄 / 轻度分级内容。")
     }
 }
 

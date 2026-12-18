@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.IdjApp
+import app.iduanju.core.theme.AppAppearanceMode
 import app.iduanju.data.WatchProgress
 import app.iduanju.ui.LocalNavigate
 import app.iduanju.ui.components.*
@@ -104,7 +106,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val loginPlugins by remember {
         derivedStateOf {
-            val adult = ia.settings.adultUnlocked
+            val adult = ia.settings.adultVisible
             // Music plugin logins live inside 「听歌 / 音乐与音源设置」, not stacked on the Profile header.
             ia.plugins.visible(adult).filter { it.type != "music" && ia.plugins.manifest(it.id)?.login == true }
         }
@@ -133,7 +135,8 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                     if (lib.favorites.isEmpty()) "全部 0" else "管理 · 全部 ${lib.favorites.size}",
                     color = c.secondary,
                     fontSize = 14.sp,
-                    modifier = Modifier.pressClick { go("library/favorites") },
+                    // U19：iOS ProfileView 收藏管理入口同款文案。
+                    modifier = Modifier.pressClick(label = if (lib.favorites.isEmpty()) "全部 0" else "管理 · 全部 ${lib.favorites.size}") { go("library/favorites") },
                 )
             }
             if (favorites.isEmpty()) Text("在详情页或播放页点 ♥ 收藏 · 长按卡片可移出", color = c.secondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp))
@@ -175,9 +178,8 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val contentGroupBlock: @Composable () -> Unit = {
         GroupItem {
-            LinkRow("Telegram 频道", ProfileIcons.telegram, trailing = "${ia.tg.visible(ia.settings.adultUnlocked).size} 个") { go("home/channels") }
-            RowDivider()
-            LinkRow("漫画", ProfileIcons.manga, trailing = ia.manga.favorites.size.takeIf { it > 0 }?.let { "收藏 $it" }) { go("home/manga") }
+            // U30：Telegram 频道已删除（入口与功能一并去掉）；漫画已移到底部导航。
+            LinkRow("漫画", ProfileIcons.manga, trailing = ia.manga.favorites.size.takeIf { it > 0 }?.let { "收藏 $it" }) { go("manga") }
             RowDivider()
             LinkRow("小说", ProfileIcons.manga, sub = "TXT、阅读书源、搜索与发现") { go("novel") }
             RowDivider()
@@ -226,7 +228,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val manageGroupBlock: @Composable () -> Unit = {
         GroupItem {
-            val adult = ia.settings.adultUnlocked
+            val adult = ia.settings.adultVisible
             val n = ia.plugins.plugins.count { !it.adult || adult }
             LinkRow("片源管理", ProfileIcons.sources, trailing = if (n > 0) "$n 个片源" else "插件驱动") { go("sources") }
             RowDivider()
@@ -478,7 +480,7 @@ private fun PluginAccountsBlock(
             val logged = plugins.count { accounts.profile(it.id) != null }
             Row(
                 Modifier.padding(horizontal = 16.dp).fillMaxWidth().dsCard(18.dp)
-                    .rowClick(onClick = { expanded = !expanded }).padding(14.dp),
+                    .rowClick(onClick = { expanded = !expanded }).semantics { contentDescription = "片源插件账号" }.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 IconWell(Icons.Outlined.QrCodeScanner, 44.dp)
@@ -501,7 +503,7 @@ private fun PluginAccountsBlock(
             val supportsQr = accounts.supportsQrLogin(pid)
             Row(
                 Modifier.padding(horizontal = 16.dp).fillMaxWidth().dsCard(18.dp)
-                    .then(if (prof == null) Modifier.rowClick(onClick = { onLogin(pid) }) else Modifier).padding(14.dp),
+                    .then(if (prof == null) Modifier.rowClick(onClick = { onLogin(pid) }).semantics { contentDescription = "${plugin.name} 登录" } else Modifier).padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (prof == null) IconWell(Icons.Outlined.QrCodeScanner, 44.dp)
@@ -540,7 +542,7 @@ private fun ContinueShelf(list: List<WatchProgress>, onOpen: (String) -> Unit, o
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("继续观看", color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
-            Text("全部", color = c.secondary, fontSize = 15.sp, modifier = Modifier.pressClick(onClick = onAll))
+            Text("全部", color = c.secondary, fontSize = 15.sp, modifier = Modifier.pressClick(label = "全部") { onAll })
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(list, key = { it.seriesId }, contentType = { "watching" }) { p -> ContinueCover(p, onOpen, onRemove, Modifier.animateItem()) }
@@ -593,6 +595,9 @@ private fun AppearanceRows() {
     var confirmTvSwitch by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // U18 外观三档（对标 iOS ProfileAppearanceSection 的 SegmentedTabs）。
+            Text("主题", color = c.text, fontSize = 16.sp)
+            SegmentedTabs(AppAppearanceMode.entries, IdjApp.instance.settings.appearance, { it.title }, { IdjApp.instance.settings.appearance = it }, Modifier.testTag("profile.theme.appearance"))
             Text("玻璃质感", color = c.text, fontSize = 16.sp)
             SegmentedTabs(GlassStyle.entries, GlassStylePref.style, { it.label }, { GlassStylePref.update(it) })
             if (GlassStylePref.style == GlassStyle.LIQUID) {
