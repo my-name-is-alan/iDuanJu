@@ -1,4 +1,4 @@
-# i短剧 Android 版计划（Kotlin + Jetpack Compose）
+# 资源包 Android 版计划（Kotlin + Jetpack Compose）
 
 > 计划 / 审阅：高阶模型；执行：普通模型。每个里程碑结束按本文件逐项自审，结果写进 PROGRESS.md。
 > 功能真相来源：iOS 代码（公开 main 的 `STV/` + 私有 `feat/multi-source@863f680` 的新行为，只读）。

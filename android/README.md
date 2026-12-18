@@ -1,4 +1,4 @@
-# i短剧 Android
+# 资源包 Android
 
 原生 Kotlin + Jetpack Compose，目标与 iOS 功能对齐。计划见 [PLAN_ZH.md](PLAN_ZH.md)，进度见 [PROGRESS.md](PROGRESS.md)。
 

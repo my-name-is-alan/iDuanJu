@@ -11,18 +11,22 @@ val MIN_SDK_VERSION = 21
 android {
     // Local color-bar fixture is Debug-only; no sample media is added to a Release artifact.
     sourceSets.getByName("debug").assets.srcDir("../../STVTests/Fixtures")
+    sourceSets.getByName("debug").assets.srcDir("../../examples/plugins")
     // Exact user collection supplied locally for native QA, never bundled in a release APK.
     sourceSets.getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/novel-qa-assets"))
     sourceSets.getByName("androidTest").assets.srcDir("../../STVTests/Fixtures")
+    sourceSets.getByName("androidTest").assets.srcDir("../../examples/plugins/rss-demo")
+    sourceSets.getByName("androidTest").assets.srcDir("../../shared/rss")
+    sourceSets.getByName("androidTest").assets.srcDir("../../examples/plugins")
 
-    namespace = "app.iduanju"
+    namespace = "app.ziyuanbao"
     compileSdk = 35
     defaultConfig {
-        applicationId = "app.iduanju"
+        applicationId = "app.ziyuanbao"
         minSdk = MIN_SDK_VERSION
         targetSdk = 35
-        versionCode = 136
-        versionName = "1.0.36-android"
+        versionCode = 137
+        versionName = "1.0.37-android"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     val localKeystore = rootProject.file("../local-plugins/iduanju-local.jks")
@@ -113,6 +117,7 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.work:work-runtime-ktx:2.10.3")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-effect:1.5.1")
@@ -137,11 +142,12 @@ dependencies {
     }
     // JSON serialization for Music models and backup snapshots
     implementation("com.google.code.gson:gson:2.11.0")
-    // Android TV 正式端（app.iduanju.ui.tv）：tv-material 1.0.x 与 Compose BOM 2024.12.01（Compose 1.7.6）兼容
+    // Android TV 正式端（app.ziyuanbao.ui.tv）：tv-material 1.0.x 与 Compose BOM 2024.12.01（Compose 1.7.6）兼容
     implementation("androidx.tv:tv-material:1.0.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("net.sf.kxml:kxml2:2.3.0")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

@@ -1010,7 +1010,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'i短剧 桌面版',
+                            '资源包 桌面版',
                             style: TextStyle(
                               color: c.text,
                               fontSize: 28,

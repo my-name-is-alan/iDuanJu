@@ -8,10 +8,18 @@ use std::cmp::Ordering;
 use std::net::IpAddr;
 use url::Url;
 
-pub const GITHUB_REPO: &str = "my-name-is-alan/iDuanJu";
-pub const GITHUB_RELEASES_API: &str =
-    "https://api.github.com/repos/my-name-is-alan/iDuanJu/releases?per_page=30";
+pub const GITHUB_REPO: &str = "nonullgg/iDuanJu";
+pub const GITHUB_RELEASES_API: &str = "https://box.xn--4bra.fun/iduanju/";
 pub const AUTO_CHECK_INTERVAL_MS: i64 = 6 * 60 * 60 * 1000;
+
+const TRUSTED_DOWNLOAD_HOSTS: &[&str] = &[
+    "box.xn--4bra.fun",
+    "github.com",
+    "api.github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "raw.githubusercontent.com",
+];
 
 const GITHUB_HOSTS: &[&str] = &[
     "github.com",
@@ -464,6 +472,15 @@ pub fn is_installed_windows_build() -> bool {
     false
 }
 
+fn is_allowed_download_url(raw: &str) -> bool {
+    Url::parse(raw.trim()).ok().is_some_and(|url| {
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.host_str().is_some_and(|host| TRUSTED_DOWNLOAD_HOSTS.contains(&host.to_ascii_lowercase().as_str()))
+    })
+}
+
 /// Downloads a Windows installer `.exe` (with SHA-256 verification when digest is provided)
 /// and launches Inno Setup in silent mode (`/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS`).
 pub async fn download_and_launch_windows_installer(
@@ -484,14 +501,8 @@ pub async fn download_and_launch_windows_installer(
     {
         return Err("无效的 Windows 安装包文件名".to_string());
     }
-    let parsed_url = Url::parse(asset_url.trim()).map_err(|_| "无效的安装包下载地址".to_string())?;
-    let host_ok = parsed_url.scheme() == "https"
-        && parsed_url
-            .host_str()
-            .map(|h| GITHUB_HOSTS.contains(&h.to_ascii_lowercase().as_str()))
-            .unwrap_or(false);
-    if !host_ok {
-        return Err("拒绝从非官方 GitHub 地址下载安装包".to_string());
+    if !is_allowed_download_url(asset_url) {
+        return Err("拒绝从不受信任的地址下载安装包".to_string());
     }
 
     let expected_sha = expected_sha256
@@ -812,6 +823,14 @@ mod tests {
             serde_json::from_str(r#"[{"name": "iDuanJu-1.0.20-macos-amd64.dmg"}]"#).unwrap();
         assert!(select_macos_dmg(&amd, "x86_64").is_some());
         assert!(select_macos_dmg(&amd, "aarch64").is_none());
+    }
+
+    #[test]
+    fn custom_update_server_is_trusted_without_allowing_other_hosts() {
+        assert!(is_allowed_download_url("https://box.xn--4bra.fun/iduanju/iDuanJu-1.0.37-windows-x64-setup.exe"));
+        assert!(!is_allowed_download_url("https://example.com/iDuanJu.exe"));
+        assert!(!is_allowed_download_url("https://user:pass@box.xn--4bra.fun/iDuanJu.exe"));
+        assert!(!is_allowed_download_url("http://box.xn--4bra.fun/iDuanJu.exe"));
     }
 
     #[test]
