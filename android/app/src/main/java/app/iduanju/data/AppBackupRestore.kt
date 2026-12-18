@@ -3,6 +3,7 @@ package app.iduanju.data
 import android.content.Context
 import android.util.Base64
 import app.iduanju.IdjApp
+import app.iduanju.core.adult.AdultGateState
 import app.iduanju.core.hls.HLSAdFilter
 import app.iduanju.core.manga.MangaItem
 import app.iduanju.core.novel.LegadoCookies
@@ -14,7 +15,6 @@ import app.iduanju.core.novel.NovelHit
 import app.iduanju.core.plugin.DomainRule
 import app.iduanju.core.plugin.PluginBundle
 import app.iduanju.core.plugin.PluginSubscription
-import app.iduanju.core.tg.TGChannel
 import app.iduanju.manga.MangaStore
 import app.iduanju.music.LXDeclaredPlatform
 import app.iduanju.music.LXMusicSourceConfig
@@ -199,7 +199,6 @@ internal suspend fun AppBackup.restoreImpl(ctx: Context, parsed: JSONObject): Re
         app.pluginAccounts.reloadFromPrefs()
         app.library.reloadFromPrefs()
         app.manga.reloadFromPrefs()
-        app.tg.reloadFromPrefs()
         app.settings.reloadFromPrefs()
         app.musicStore.reloadFromPrefs()
         app.lxMusicStore.reloadFromDisk()
@@ -378,15 +377,6 @@ private fun AppBackup.mergePortable(ctx: Context, app: IdjApp, portable: JSONObj
         if (changed) {
             app.getSharedPreferences("idj", Context.MODE_PRIVATE).edit()
                 .putString(PluginStore.SUBS, JSONArray(app.plugins.subscriptions.map { it.toJSON() }).toString()).apply()
-        }
-    }
-
-    // TG channels
-    portable.optJSONArray("tgChannels")?.let { arr ->
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val u = o.optString("username").ifEmpty { o.optString("id") }
-            if (u.isNotBlank()) app.tg.add(u, o.optBoolean("isAdult", false))
         }
     }
 
@@ -684,6 +674,28 @@ private fun AppBackup.mergePortable(ctx: Context, app: IdjApp, portable: JSONObj
         if (hp.has("showMangaTab")) st.updateShowMangaTab(hp.optBoolean("showMangaTab", true))
         if (hp.has("showNovelTab")) st.updateShowNovelTab(hp.optBoolean("showNovelTab", true))
         if (hp.has("showMusicTab")) st.updateShowMusicTab(hp.optBoolean("showMusicTab", true))
+        // U30：底部导航模块恢复（老备份没有这两键时不动；文件夹读入后归一化，缺失模块补回）。
+        hp.optJSONArray("navHiddenModules")?.let { arr ->
+            val inc = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }.toSet()
+            app.iduanju.core.home.NavModule.movable.forEach { m ->
+                st.setNavModuleHidden(m.key, m.key in inc)
+            }
+        }
+        hp.optJSONArray("navModuleFolders")?.let { arr ->
+            val inc = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim()
+                    val name = o.optString("name").trim()
+                    if (id.isEmpty() || name.isEmpty()) continue
+                    val keys = o.optJSONArray("moduleKeys")?.let { ka ->
+                        (0 until ka.length()).mapNotNull { ka.optString(it).takeIf(String::isNotBlank) }
+                    }.orEmpty()
+                    add(app.iduanju.core.home.ModuleFolder(id = id, name = name, moduleKeys = keys))
+                }
+            }
+            if (inc.isNotEmpty()) st.updateNavFolders(inc)
+        }
     }
 
     // Content filter word lists (LWW)
@@ -698,7 +710,19 @@ private fun AppBackup.mergePortable(ctx: Context, app: IdjApp, portable: JSONObj
         }
     }
 
-    if (portable.has("adultUnlocked")) app.settings.adultUnlocked = portable.optBoolean("adultUnlocked", false)
+    // U14/U25：adultUnlocked 在 iOS 备份里只等于黄果，三分开关在 homePrefs 里；
+    // 旧版 Android 备份只有 adultUnlocked，当时它是总开关。两种来源都没有时不碰现有设置。
+    val hpGate = portable.optJSONObject("homePrefs")
+    val hasGateKeys = portable.has("adultUnlocked") ||
+        (hpGate != null && (hpGate.has("adultChannels") || hpGate.has("adultManga") || hpGate.has("adultMaster")))
+    if (hasGateKeys) {
+        app.settings.setAdultGate(AdultGateState.fromBackup(
+            homePrefsAdultChannels = hpGate?.takeIf { it.has("adultChannels") }?.optBoolean("adultChannels"),
+            homePrefsAdultManga = hpGate?.takeIf { it.has("adultManga") }?.optBoolean("adultManga"),
+            homePrefsAdultMaster = hpGate?.takeIf { it.has("adultMaster") }?.optBoolean("adultMaster"),
+            adultUnlocked = if (portable.has("adultUnlocked")) portable.optBoolean("adultUnlocked", false) else null,
+        ))
+    }
     if (portable.has("adStripEnabled")) {
         val ad = portable.optBoolean("adStripEnabled", true)
         app.settings.adStripEnabled = ad
@@ -872,14 +896,6 @@ private fun AppBackup.mergeAndroidPrefs(ctx: Context, allPrefs: JSONObject) {
                 }
                 name == "idj" && k == PluginStore.SUBS && type == "s" -> {
                     val merged = mergeJsonArrayByKey(entry.optString("v", "[]"), sp.getString(k, "[]") ?: "[]", "url")
-                    ed.putString(k, merged)
-                }
-                name == "idj" && k == "stv.tg.channels" && type == "s" -> {
-                    val merged = mergeJsonArrayByKey(entry.optString("v", "[]"), sp.getString(k, "[]") ?: "[]", "username")
-                    ed.putString(k, merged)
-                }
-                name == "idj" && k == "stv.tg.rules" && type == "s" -> {
-                    val merged = mergeJsonArrayByKey(entry.optString("v", "[]"), sp.getString(k, "[]") ?: "[]", "id")
                     ed.putString(k, merged)
                 }
                 else -> when (type) {

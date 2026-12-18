@@ -15,7 +15,6 @@ import app.iduanju.core.plugin.DomainRule
 import app.iduanju.core.plugin.PluginBundle
 import app.iduanju.core.plugin.PluginSubscription
 import app.iduanju.core.sync.SyncV2Archive
-import app.iduanju.core.tg.TGChannel
 import app.iduanju.manga.MangaStore
 import app.iduanju.music.LXDeclaredPlatform
 import app.iduanju.music.LXMusicSourceConfig
@@ -269,9 +268,6 @@ private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
         }
     }
     out.put("pluginBundles", bundles)
-
-    // Telegram channels
-    out.put("tgChannels", JSONArray(app.tg.channels.map { it.toJSON() }))
 
     // Manga favorites (with tombstones) & progress (with tombstones)
     out.put("mangaFavorites", JSONArray(app.manga.favorites.map { it.json() }))
@@ -534,9 +530,27 @@ private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
         put("showMangaTab", st.showMangaTab)
         put("showNovelTab", st.showNovelTab)
         put("showMusicTab", st.showMusicTab)
+        // U30：底部导航模块（隐藏集 + 文件夹分组）也进 homePrefs；老备份没有这两键时恢复侧不动。
+        put("navHiddenModules", JSONArray(st.navHiddenModules.sorted()))
+        val navArr = JSONArray()
+        for (f in st.navModuleFolders) {
+            navArr.put(JSONObject()
+                .put("id", f.id)
+                .put("name", f.name)
+                .put("moduleKeys", JSONArray(f.moduleKeys)))
+        }
+        put("navModuleFolders", navArr)
+        // U14/U25：三分开关与总开关也进 homePrefs（与 iOS homePrefs.adultChannels /
+        // adultManga 同键；iOS 恢复时认前两个，adultMaster 是 Android 新增键，iOS 会忽略）。
+        put("adultChannels", st.adultChannels)
+        put("adultManga", st.adultManga)
+        put("adultMaster", st.adultUnlocked)
     })
 
-    out.put("adultUnlocked", app.settings.adultUnlocked)
+    // U14/U25：adultUnlocked 保持 iOS 语义，只等于黄果（iOS AppBackup 第 1244 行），
+    // 不是总开关；总开关另存 homePrefs.adultMaster。取值与
+    // AdultGateState.encodeForExport() 一致（见 AdultGateTest 导出往返用例）。
+    out.put("adultUnlocked", app.settings.adultHuangguo)
     out.put("adStripEnabled", app.settings.adStripEnabled)
     return out
 }

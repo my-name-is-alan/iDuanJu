@@ -6,7 +6,6 @@ import app.iduanju.core.sync.SyncDocumentJson
 import app.iduanju.core.sync.SyncGroup
 import app.iduanju.core.sync.SyncItem
 import app.iduanju.core.util.Base64Codec
-import app.iduanju.tg.TGStore
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -15,7 +14,7 @@ internal data class CollectionSpec(
     val name: String,
     val idKeys: List<String>,
     val excludedFields: Set<String> = emptySet(),
-    /** 条目 id 统一转小写（TG 频道的 id 在两端都是小写用户名）。 */
+    /** 条目 id 统一转小写。 */
     val lowercaseId: Boolean = false,
 ) {
     fun idOf(item: JSONObject): String {
@@ -43,17 +42,13 @@ internal object ConfigSyncNames {
     val SUBSCRIPTIONS = CollectionSpec("pluginSubscriptions", listOf("url"))
     /** cookies 不参与比较，恢复时沿用原有的 cookie 合并。 */
     val PLUGIN_BUNDLES = CollectionSpec("pluginBundles", listOf("id"), setOf("cookies"))
-    val TG_CHANNELS = CollectionSpec("tgChannels", listOf("username", "id"), lowercaseId = true)
     val HOME_FOLDER_ITEMS = CollectionSpec("homeFolders", listOf("id"))
     val LEGADO_SOURCES = CollectionSpec("legadoSources", listOf("bookSourceUrl", "sourceUrl"))
-    /** 只在 Android 出现的 TG 屏蔽规则，存在原生设置 idj/stv.tg.rules。 */
-    val TG_RULES = CollectionSpec("android:${SyncPrefKeys.PREFS_IDJ}/${TGStore.RULES}", listOf("id"))
 
     /** portable 段里直接是数组的集合：归档字段名 → 规格。 */
     val PORTABLE_ARRAYS = linkedMapOf(
         "pluginSubscriptions" to SUBSCRIPTIONS,
         "pluginBundles" to PLUGIN_BUNDLES,
-        "tgChannels" to TG_CHANNELS,
     )
 
     fun nativeGroup(prefName: String): String = NATIVE_GROUP_PREFIX + prefName
@@ -93,9 +88,6 @@ internal object ConfigDocExtractor {
                 if (SyncPrefKeys.isThreeWayScalar(prefName, key)) CanonicalJson.field(entries, key)?.let { values[key] = it }
             }
             groups[ConfigSyncNames.nativeGroup(prefName)] = SyncGroup(isComplete = true, values = values)
-        }
-        ArchiveCodec.nativeArray(native, SyncPrefKeys.PREFS_IDJ, TGStore.RULES)?.let {
-            collections[ConfigSyncNames.TG_RULES.name] = itemsOf(it, ConfigSyncNames.TG_RULES)
         }
     }
 
@@ -139,7 +131,7 @@ internal object ArchiveCodec {
         return runCatching { if (text.startsWith("[")) JSONArray(text) else JSONArray().put(JSONObject(text)) }.getOrNull()
     }
 
-    /** 原生设置里以 JSON 文本存放的数组（如 idj/stv.tg.rules）。 */
+    /** 原生设置里以 JSON 文本存放的数组。 */
     fun nativeArray(native: JSONObject, prefName: String, key: String): JSONArray? =
         entryArray(native.optJSONObject(prefName)?.optJSONObject(key))
 

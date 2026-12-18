@@ -4,6 +4,10 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.iduanju.core.home.ModuleFolder
+import app.iduanju.core.home.ModuleSystem
+import app.iduanju.core.home.NavModule
+import app.iduanju.core.theme.AppAppearanceMode
 
 data class HomeFolder(
     val id: String,
@@ -20,17 +24,127 @@ class SettingsStore(ctx: Context) {
 
     var showChannelsTab by mutableStateOf(sp.getBoolean("stv.home.showChannels", true))
         private set
-    var showMangaTab by mutableStateOf(sp.getBoolean("stv.home.showManga", true))
+    // U30：底部导航模块统一状态（首页/找剧/音乐/小说/漫画/我的）；旧 show*Tab 改为派生，
+    // 备份导出/恢复与指纹继续读写同一语义，调用方不用改。
+    var navHiddenModules by mutableStateOf<Set<String>>(readStringList(KEY_NAV_HIDDEN).toSet())
         private set
-    var showNovelTab by mutableStateOf(sp.getBoolean("stv.home.showNovel", true))
+    var navModuleFolders by mutableStateOf<List<ModuleFolder>>(readNavFolders())
         private set
-    var showMusicTab by mutableStateOf(sp.getBoolean("stv.home.showMusic", true))
-        private set
+    /** 漫画是否在底部导航显示（派生自导航模块隐藏集）。 */
+    val showMangaTab: Boolean get() = NavModule.MANGA.key !in navHiddenModules
+    /** 小说是否在底部导航显示（派生自导航模块隐藏集）。 */
+    val showNovelTab: Boolean get() = NavModule.NOVEL.key !in navHiddenModules
+    /** 音乐是否在底部导航显示（派生自导航模块隐藏集）。 */
+    val showMusicTab: Boolean get() = NavModule.MUSIC.key !in navHiddenModules
     private val adultState = mutableStateOf(sp.getBoolean("gate.adult", false))
     /** Compose state so home / search / 频道 / 漫画 re-filter as soon as the gate changes in 我的. */
     var adultUnlocked: Boolean
         get() = adultState.value
         set(v) { adultState.value = v; sp.edit().putBoolean("gate.adult", v).apply() }
+    // U14 成人开关拆分（对标 iOS SourceGate：adultChannels / adultManga / huangguo，
+    // 键名与 iOS 相同以便跨平台配置同步）。缺键时默认取旧总开关的值（旧数据迁移：
+    // 旧总开关开 = 三个分开关都开，关 = 都关），见 init 里的迁移。
+    private val adultChannelsState = mutableStateOf(sp.getBoolean(KEY_ADULT_CHANNELS, adultState.value))
+    var adultChannels: Boolean
+        get() = adultChannelsState.value
+        set(v) { adultChannelsState.value = v; sp.edit().putBoolean(KEY_ADULT_CHANNELS, v).apply() }
+    private val adultMangaState = mutableStateOf(sp.getBoolean(KEY_ADULT_MANGA, adultState.value))
+    var adultManga: Boolean
+        get() = adultMangaState.value
+        set(v) { adultMangaState.value = v; sp.edit().putBoolean(KEY_ADULT_MANGA, v).apply() }
+    private val adultHuangguoState = mutableStateOf(sp.getBoolean(KEY_ADULT_HUANGGUO, adultState.value))
+    var adultHuangguo: Boolean
+        get() = adultHuangguoState.value
+        set(v) { adultHuangguoState.value = v; sp.edit().putBoolean(KEY_ADULT_HUANGGUO, v).apply() }
+    /** 成人 Telegram 频道是否显示：总开关 AND 频道分开关 AND 本次已验证（iOS `showAdultChannels`）。 */
+    val showAdultChannels: Boolean get() = adultUnlocked && adultChannels && sourceLockUnlocked
+    /** 成人漫画源是否显示：总开关 AND 漫画分开关 AND 本次已验证（iOS `showAdultManga`）。 */
+    val showAdultManga: Boolean get() = adultUnlocked && adultManga && sourceLockUnlocked
+    /** 黄果是否显示：总开关 AND 黄果分开关 AND 本次已验证（iOS `showHuangguo`）。 */
+    val showHuangguo: Boolean get() = adultUnlocked && adultHuangguo && sourceLockUnlocked
+
+    // U15 隐藏片源锁（源级锁，对标 iOS SourceGate `lockEnabled` / `unlocked`，
+    // 键名与 iOS 相同：`stv.sources.lock`）。`unlocked` 只存内存：
+    // 冷启动时锁开着就是未验证（`!lockEnabled`），切后台重锁，关锁即视为已验证。
+    private val lockEnabledState = mutableStateOf(sp.getBoolean(KEY_SOURCE_LOCK, false))
+    /** 隐藏片源锁是否开启（持久化）。 */
+    var lockEnabled: Boolean
+        get() = lockEnabledState.value
+        private set(v) { lockEnabledState.value = v; sp.edit().putBoolean(KEY_SOURCE_LOCK, v).apply() }
+    private val sourceLockUnlockedState =
+        mutableStateOf(!sp.getBoolean(KEY_SOURCE_LOCK, false))
+    /** 本次启动是否已验证通过（仅内存；锁关时恒为 true）。 */
+    var sourceLockUnlocked: Boolean
+        get() = sourceLockUnlockedState.value
+        private set(v) { sourceLockUnlockedState.value = v }
+    /** 成人插件源是否可见：总开关 AND 本次已验证（iOS 动态源 `!isAdult || unlocked` 的等价写法）。 */
+    val adultVisible: Boolean get() = adultUnlocked && sourceLockUnlocked
+    /** 关锁是否需要先验证：锁开着且本次还没验证过（iOS `setLock(false)` 的分支）。 */
+    val needsAuthToTurnOffSourceLock: Boolean get() = lockEnabled && !sourceLockUnlocked
+
+    /**
+     * 开关隐藏片源锁（对标 iOS `setLock(_:)`；调用方已先完成设备验证）。
+     * 开锁 → 同时视为本次已验证；关锁 → 锁关了就不再拦。
+     */
+    fun setSourceLock(on: Boolean) {
+        val next = app.iduanju.core.adult.SourceLockState(lockEnabled, sourceLockUnlocked).setLock(on)
+        lockEnabled = next.lockEnabled
+        sourceLockUnlocked = next.unlocked
+    }
+
+    /** 验证通过，本次启动显示 18+ 片源（对标 iOS `unlock()` 成功时）。 */
+    fun unlockSources() {
+        sourceLockUnlocked = true
+    }
+
+    // U18 外观三档（对标 iOS AppAppearanceMode；键名与 iOS `AppThemeStore.appearanceKey` 相同）。
+    // 非法存值回落跟随系统（见 AppAppearanceMode.fromRaw），默认跟随系统 = 旧行为。
+    private val appearanceState = mutableStateOf(AppAppearanceMode.fromRaw(sp.getString(AppAppearanceMode.KEY, null)))
+    /** 外观：跟随系统 / 浅色 / 深色（持久化）。 */
+    var appearance: AppAppearanceMode
+        get() = appearanceState.value
+        set(v) { appearanceState.value = v; sp.edit().putString(AppAppearanceMode.KEY, v.raw).apply() }
+    /** 当前是否深色：跟随系统时取系统值。 */
+    fun isDarkTheme(systemDark: Boolean): Boolean = appearance.isDark(systemDark)
+
+    /** 重锁（对标 iOS `relock()`，切后台时调用）：锁开着就回到未验证。 */
+    fun relockSources() {
+        if (lockEnabled) sourceLockUnlocked = false
+    }
+
+    init {
+        // U14 旧数据迁移：三个分开关的键都不存在时，说明是旧版本升上来的，
+        // 用旧总开关的值初始化三个分开关并落盘；已有分开关键的一概不动。
+        if (!sp.contains(KEY_ADULT_CHANNELS) && !sp.contains(KEY_ADULT_MANGA) && !sp.contains(KEY_ADULT_HUANGGUO)) {
+            val master = adultState.value
+            sp.edit()
+                .putBoolean(KEY_ADULT_CHANNELS, master)
+                .putBoolean(KEY_ADULT_MANGA, master)
+                .putBoolean(KEY_ADULT_HUANGGUO, master)
+                .apply()
+        }
+        // U30 底部导航模块迁移：新隐藏集键不存在时，按旧 show*Tab 种子（频道已删，不迁移）；
+        // 文件夹读不到时 readNavFolders 已回落默认分组（影视/其他）。
+        if (!sp.contains(KEY_NAV_HIDDEN)) {
+            val hidden = buildSet {
+                if (!sp.getBoolean("stv.home.showMusic", true)) add(NavModule.MUSIC.key)
+                if (!sp.getBoolean("stv.home.showNovel", true)) add(NavModule.NOVEL.key)
+                if (!sp.getBoolean("stv.home.showManga", true)) add(NavModule.MANGA.key)
+            }
+            if (hidden.isNotEmpty()) {
+                navHiddenModules = hidden
+                writeStringList(KEY_NAV_HIDDEN, hidden.sorted())
+            }
+        }
+    }
+
+    /** 备份恢复时一次性设置总开关与三分开关（U25 映射后调用）。 */
+    fun setAdultGate(state: app.iduanju.core.adult.AdultGateState) {
+        adultUnlocked = state.master
+        adultChannels = state.channels
+        adultManga = state.manga
+        adultHuangguo = state.huangguo
+    }
     var liveFavoriteChannels by mutableStateOf<Set<String>>(readStringList(KEY_LIVE_FAVORITES).toSet())
         private set
     var homeOrder by mutableStateOf<List<String>>(readStringList(KEY_HOME_ORDER))
@@ -47,9 +161,30 @@ class SettingsStore(ctx: Context) {
         private set
 
     fun updateShowChannelsTab(on: Boolean) { showChannelsTab = on; sp.edit().putBoolean("stv.home.showChannels", on).apply() }
-    fun updateShowMangaTab(on: Boolean) { showMangaTab = on; sp.edit().putBoolean("stv.home.showManga", on).apply() }
-    fun updateShowNovelTab(on: Boolean) { showNovelTab = on; sp.edit().putBoolean("stv.home.showNovel", on).apply() }
-    fun updateShowMusicTab(on: Boolean) { showMusicTab = on; sp.edit().putBoolean("stv.home.showMusic", on).apply() }
+    fun updateShowMangaTab(on: Boolean) { setNavModuleHidden(NavModule.MANGA.key, !on) }
+    fun updateShowNovelTab(on: Boolean) { setNavModuleHidden(NavModule.NOVEL.key, !on) }
+    fun updateShowMusicTab(on: Boolean) { setNavModuleHidden(NavModule.MUSIC.key, !on) }
+
+    /** U30：设置导航模块隐藏（首页/我的固定显示，调用会被忽略；未知 key 忽略）。 */
+    fun setNavModuleHidden(key: String, hidden: Boolean) {
+        val module = NavModule.byKey(key) ?: return
+        if (module.fixed) return
+        val next = if (hidden) navHiddenModules + key else navHiddenModules - key
+        if (next == navHiddenModules) return
+        navHiddenModules = next
+        writeStringList(KEY_NAV_HIDDEN, next.sorted())
+    }
+
+    /** U30：更新模块文件夹（归一化后落盘）。 */
+    fun updateNavFolders(folders: List<ModuleFolder>) {
+        val norm = ModuleSystem.normalize(folders)
+        if (norm == navModuleFolders) return
+        navModuleFolders = norm
+        writeNavFolders(norm)
+    }
+
+    /** U30：底部导航顺序（首页首位、我的末位，中间按文件夹顺序、跳过隐藏项）。 */
+    fun visibleNavModules(): List<String> = ModuleSystem.visibleOrder(navModuleFolders, navHiddenModules)
     fun isLiveFavorite(name: String): Boolean = name.isNotEmpty() && name in liveFavoriteChannels
     fun toggleLiveFavorite(name: String) {
         if (name.isEmpty()) return
@@ -119,10 +254,17 @@ class SettingsStore(ctx: Context) {
 
     fun reloadFromPrefs() {
         showChannelsTab = sp.getBoolean("stv.home.showChannels", true)
-        showMangaTab = sp.getBoolean("stv.home.showManga", true)
-        showNovelTab = sp.getBoolean("stv.home.showNovel", true)
-        showMusicTab = sp.getBoolean("stv.home.showMusic", true)
+        // U30：小说/音乐/漫画 Tab 开关已并入导航模块统一状态（派生自 navHiddenModules）。
+        navHiddenModules = readStringList(KEY_NAV_HIDDEN).toSet()
+        navModuleFolders = readNavFolders()
         adultState.value = sp.getBoolean("gate.adult", false)
+        adultChannelsState.value = sp.getBoolean(KEY_ADULT_CHANNELS, adultState.value)
+        adultMangaState.value = sp.getBoolean(KEY_ADULT_MANGA, adultState.value)
+        adultHuangguoState.value = sp.getBoolean(KEY_ADULT_HUANGGUO, adultState.value)
+        // U15：锁开关随重读恢复；`sourceLockUnlocked` 是本次启动的验证状态，不随重读改变。
+        lockEnabledState.value = sp.getBoolean(KEY_SOURCE_LOCK, false)
+        // U18：外观三档随重读恢复。
+        appearanceState.value = AppAppearanceMode.fromRaw(sp.getString(AppAppearanceMode.KEY, null))
         liveFavoriteChannels = readStringList(KEY_LIVE_FAVORITES).toSet()
         homeOrder = readStringList(KEY_HOME_ORDER)
         homeHidden = readStringList(KEY_HOME_HIDDEN).toSet() - "hongguo"
@@ -340,6 +482,34 @@ class SettingsStore(ctx: Context) {
         sp.edit().putString(KEY_HOME_FOLDERS, arr.toString()).apply()
     }
 
+    /** U30：读模块文件夹；损坏/缺失时回落默认分组（读入后归一化）。 */
+    private fun readNavFolders(): List<ModuleFolder> = runCatching {
+        val arr = org.json.JSONArray(sp.getString(KEY_NAV_FOLDERS, "[]") ?: "[]")
+        buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id").trim()
+                val name = o.optString("name").trim()
+                if (id.isEmpty() || name.isEmpty()) continue
+                val keys = o.optJSONArray("moduleKeys")?.let { ka ->
+                    (0 until ka.length()).mapNotNull { ka.optString(it).takeIf(String::isNotBlank) }
+                }.orEmpty()
+                add(ModuleFolder(id = id, name = name, moduleKeys = keys))
+            }
+        }.let { ModuleSystem.normalize(it) }
+    }.getOrDefault(ModuleSystem.defaultFolders())
+
+    private fun writeNavFolders(list: List<ModuleFolder>) {
+        val arr = org.json.JSONArray()
+        for (f in list) {
+            arr.put(org.json.JSONObject()
+                .put("id", f.id)
+                .put("name", f.name)
+                .put("moduleKeys", org.json.JSONArray(f.moduleKeys)))
+        }
+        sp.edit().putString(KEY_NAV_FOLDERS, arr.toString()).apply()
+    }
+
     private fun readStringMap(key: String): Map<String, String> = runCatching {
         val obj = org.json.JSONObject(sp.getString(key, "{}") ?: "{}")
         val out = LinkedHashMap<String, String>()
@@ -359,9 +529,15 @@ class SettingsStore(ctx: Context) {
     }
 
     companion object {
+        private const val KEY_ADULT_CHANNELS = "stv.sources.adultChannels"
+        private const val KEY_ADULT_MANGA = "stv.sources.adultManga"
+        private const val KEY_ADULT_HUANGGUO = "stv.sources.huangguo"
+        private const val KEY_SOURCE_LOCK = "stv.sources.lock"
         private const val KEY_HOME_ORDER = "stv.home.sourceOrder"
         private const val KEY_HOME_HIDDEN = "stv.home.hiddenSources"
         private const val KEY_HOME_FOLDERS = "stv.home.folders"
+        private const val KEY_NAV_HIDDEN = "stv.nav.hiddenModules"
+        private const val KEY_NAV_FOLDERS = "stv.nav.moduleFolders"
         private const val KEY_HOME_ALIASES = "stv.home.sourceAliases"
         private const val KEY_PINNED_SEARCH = "stv.search.pinnedSources"
         private const val KEY_LIVE_FAVORITES = "stv.live.favChannels"
@@ -404,6 +580,15 @@ class SettingsStore(ctx: Context) {
     var playbackCacheMB: Int
         get() = sp.getInt("playbackCacheMB", 600).coerceIn(100, 2000)
         set(v) { sp.edit().putInt("playbackCacheMB", v.coerceIn(100, 2000)).apply() }
+
+    /**
+     * U17：长视频字节预算预缓冲（对标 iOS `BufferSettings`，键名与 iOS 相同）。只管长视频在
+     * 同一条流内向前预取多少字节；短剧预算为 0，仍走下一集预取。预算与 [playbackCacheMB]
+     * 分开算：后者是播放器缓存上限，前者是长视频预缓冲的独立磁盘池（`LongVideoCache`，2 GB LRU）。
+     */
+    var longVideoPrefetchMB: Int
+        get() = app.iduanju.core.playback.PrefetchSettings.sanitize(sp.getInt(app.iduanju.core.playback.PrefetchSettings.KEY, app.iduanju.core.playback.PrefetchSettings.DEFAULT_MB))
+        set(v) { sp.edit().putInt(app.iduanju.core.playback.PrefetchSettings.KEY, app.iduanju.core.playback.PrefetchSettings.sanitize(v)).apply() }
 
     var danmakuArea: Float
         get() = sp.getFloat("danmakuArea", 1f / 3f)
