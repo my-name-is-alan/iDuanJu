@@ -128,8 +128,34 @@ delete globalThis.__host;
 """
 }
 
+/** iOS PluginStore.recordOutcome (STV/Plugins/PluginStore.swift:316-330): consecutive E_TIMEOUT /
+ * E_MEMORY failures disable the plugin; any other outcome resets the count. Pure state machine so
+ * the rule is JVM-testable; [app.iduanju.plugin.PluginStore] persists [failures] in `Installed`.
+ */
+class PluginFailureTracker(initialFailures: Int = 0, val threshold: Int = 3) {
+    var failures: Int = initialFailures
+        private set
+    val disabled: Boolean get() = failures >= threshold
+
+    /** Records one call outcome; returns true once the disable threshold is reached. */
+    fun record(error: PluginException?): Boolean {
+        if (error != null && error.code in WATCHDOG_CODES) failures++ else failures = 0
+        return disabled
+    }
+
+    companion object {
+        val WATCHDOG_CODES = setOf("E_TIMEOUT", "E_MEMORY")
+    }
+}
+
 /** One loaded plugin: its own thread, engine context and host (iOS PluginInstance). */
-class PluginInstance(val bundle: PluginBundle, val host: PluginHost, engineFactory: () -> PluginEngine) {
+class PluginInstance(
+    val bundle: PluginBundle,
+    val host: PluginHost,
+    engineFactory: () -> PluginEngine,
+    /** Called after every counted [call] with null on success or the thrown [PluginException] (iOS `PluginRuntime.call` watchdog bookkeeping; skipped when `countWatchdog=false`). */
+    private val onOutcome: ((PluginException?) -> Unit)? = null,
+) {
     private val thread: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "plugin-" + bundle.manifest.id).apply { isDaemon = true } }
     private var engine: PluginEngine? = null
     @Volatile var broken: String? = null; private set
@@ -174,20 +200,32 @@ class PluginInstance(val bundle: PluginBundle, val host: PluginHost, engineFacto
 
     fun has(fn: String): Boolean = run(5.0) { engine?.eval("__idjHas(${JSONObject.quote(fn)})", "has.js") == true }
 
-    /** Calls `default[fn](arg)`; returns the parsed JSON result (JSONObject/JSONArray/primitive/JSONObject.NULL). */
-    fun call(fn: String, arg: JSONObject, timeout: Double = 30.0): Any = run(timeout) {
-        val e = engine ?: throw PluginException("E_INTERNAL", "插件已停用")
-        host.beginCall()
+    /** Calls `default[fn](arg)`; returns the parsed JSON result (JSONObject/JSONArray/primitive/JSONObject.NULL).
+     * [countWatchdog] mirrors iOS `PluginRuntime.call(countWatchdog:)` — false for calls that must not
+     * count toward auto-disable (suggestions, auth/account, and all novel calls on iOS). */
+    fun call(fn: String, arg: JSONObject, timeout: Double = 30.0, countWatchdog: Boolean = true): Any {
+        val result: Any
         try {
-            e.eval("__idjCall(${JSONObject.quote(fn)}, ${JSONObject.quote(arg.toString())})", "call.js")
-            val st = e.eval("globalThis.__idjState", "st.js")?.toString()
-            val r = e.eval("globalThis.__idjResult", "r.js")?.toString() ?: ""
-            when (st) {
-                "ok" -> JSONTokener(r.ifEmpty { "null" }).nextValue()
-                "error" -> throw PluginException.fromJSON(r)
-                else -> throw PluginException("E_INTERNAL", "插件 Promise 未完成（$fn）")
+            result = run(timeout) {
+                val e = engine ?: throw PluginException("E_INTERNAL", "插件已停用")
+                host.beginCall()
+                try {
+                    e.eval("__idjCall(${JSONObject.quote(fn)}, ${JSONObject.quote(arg.toString())})", "call.js")
+                    val st = e.eval("globalThis.__idjState", "st.js")?.toString()
+                    val r = e.eval("globalThis.__idjResult", "r.js")?.toString() ?: ""
+                    when (st) {
+                        "ok" -> JSONTokener(r.ifEmpty { "null" }).nextValue()
+                        "error" -> throw PluginException.fromJSON(r)
+                        else -> throw PluginException("E_INTERNAL", "插件 Promise 未完成（$fn）")
+                    }
+                } finally { host.endCall() }
             }
-        } finally { host.endCall() }
+        } catch (e: PluginException) {
+            if (countWatchdog) onOutcome?.invoke(e)
+            throw e
+        }
+        if (countWatchdog) onOutcome?.invoke(null)
+        return result
     }
 
     fun close() {

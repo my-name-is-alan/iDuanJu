@@ -1,6 +1,7 @@
 package app.iduanju.core.plugin
 
 import app.iduanju.core.util.Base64Codec
+import app.iduanju.core.util.CFDetect
 import app.iduanju.core.util.NetGuard
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -25,6 +26,7 @@ import java.security.SecureRandom
 import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
+import java.util.zip.InflaterInputStream
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -121,6 +123,19 @@ class PluginHost(
     @Volatile var learnedUA: String? = null
     /** Optional interactive user-verification hook (opens visible WebView so the user can complete verification). */
     @Volatile var onVerifyRequired: ((String) -> Boolean)? = null
+    /**
+     * Optional hidden-WebView auto-solve hook (iOS `PluginCF.solveBlocking`): loads [url] in a hidden
+     * WebView, waits for the challenge to clear (≤ 20 s), imports the allow-listed cookies into this
+     * host's jar and adopts the WebView's UA. Returns true when the challenge cleared. Runs on the
+     * calling IO thread (blocks, like [onVerifyRequired]).
+     */
+    @Volatile var onCfAutoSolve: ((String) -> Boolean)? = null
+    /**
+     * Optional hidden-WebView fetch hook (iOS `PluginCF.fetchBlocking`): fetches [url] through the
+     * already-solved hidden WebView (same TLS/JS fingerprint that passed the challenge) and returns
+     * the page text, or null. Only used for GET after a successful auto-solve.
+     */
+    @Volatile var onCfFetch: ((String) -> String?)? = null
     /** Optional interactive domain-consent hook when a plugin accesses an undeclared public domain (#79). */
     @Volatile var onDomainPermissionRequired: ((String) -> Boolean)? = null
     /** Test hook: request → (status, headers, body). */
@@ -314,6 +329,9 @@ class PluginHost(
     }
     fun allowed(u: String) = try { check(u, promptIfBlocked = false); true } catch (_: Exception) { false }
 
+    /** Pure allow-list check without DNS resolution or prompts (for main-thread WebView guards). */
+    fun allowsDomain(host: String): Boolean = policy.allows(host.lowercase().trim())
+
     private fun rateLimit() {
         val deadline = System.currentTimeMillis() + if (fixture == null) 15_000L else 0L
         while (true) {
@@ -393,7 +411,7 @@ class PluginHost(
             }
             "crypto.random" -> out(ByteArray(a.optInt("n", 16).coerceIn(1, 1024)).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) })
             "codec.convert" -> out(enc(dec(str("data"), a.optString("from", "utf8")), a.optString("to", "hex")))
-            "codec.gunzip" -> out(String(GZIPInputStream(ByteArrayInputStream(dec(str("data"), "base64"))).readBytes(), Charsets.UTF_8))
+            "codec.gunzip" -> out(String(gunzip(dec(str("data"), "base64")), Charsets.UTF_8))
             "codec.unpack" -> out(JSUnpacker.unpack(str("js")) ?: "")
             "m3u8.parse" -> out(m3u8(str("text"), str("base")))
             "storage.get" -> { needStorage(); out(synchronized(kv) { kv.opt(str("k")) }) }
@@ -503,7 +521,13 @@ class PluginHost(
         val extraCookies = sanitizeCookieMap(a.optJSONObject("cookies"))
         val respType = a.optString("responseType", "text")
         val cfMode = a.optString("cloudflare", "auto")
-        var hops = 0; var m = method; var bd = body; var retriedCf = false
+        var hops = 0; var m = method; var bd = body
+        // Cloudflare retry chain, mirroring iOS PluginRuntime (STV/Plugins/PluginRuntime.swift:334-356):
+        // hidden-WebView auto-solve → retry once → (GET) fetch through the solved WebView →
+        // interactive user verification → retry once → E_CF_REQUIRED. Each step runs at most once
+        // per http.request call; a plugin without the cloudflare permission gets the challenge
+        // page back as-is, exactly like iOS.
+        var cfAutoSolved = false; var cfSolvedOk = false; var cfFetched = false; var cfInteractiveTried = false
         if (extraCookies.isNotEmpty()) pendingExtraCookies.set(extraCookies)
         try {
         while (true) {
@@ -534,16 +558,51 @@ class PluginHost(
                 continue
             }
             val text = if (respType != "base64") decodeText(data, hdrs["content-type"]) else null
-            if (!retriedCf && cfMode != "off" && isCloudflareChallenge(status, hdrs, text)) {
-                val handler = onVerifyRequired
-                if (manifest.cloudflare && handler != null) {
-                    log("⚠ ${url.host} 触发站点验证，等待用户完成验证")
-                    if (handler(url.toString())) {
-                        retriedCf = true
-                        headers["User-Agent"] = learnedUA ?: DEFAULT_UA
-                        continue
+            // Challenge detection is the shared CFDetect mirror of iOS (title / cf-mitigated /
+            // challenge DOM markers / 403-503 soft-block), not the old narrower local check.
+            if (text != null && cfMode != "off" && CFDetect.isChallenge(status, { hdrs[it] }, text)) {
+                if (!manifest.cloudflare) {
+                    log("⚠ ${url.host} 返回 Cloudflare 验证页（插件未申请 cloudflare 权限）")
+                    // Fall through: the challenge page is returned as-is, exactly like iOS.
+                } else {
+                    var retry = false
+                    if (!cfAutoSolved) {
+                        cfAutoSolved = true
+                        val solver = onCfAutoSolve
+                        if (solver != null) {
+                            log("☁︎ ${url.host} 需要 Cloudflare 验证，后台验证中…")
+                            if (solver(url.toString())) {
+                                cfSolvedOk = true
+                                headers["User-Agent"] = learnedUA ?: DEFAULT_UA
+                                retry = true
+                            }
+                        }
+                    } else if (cfSolvedOk && !cfFetched && m == "GET") {
+                        cfFetched = true
+                        val page = onCfFetch?.invoke(url.toString())
+                        if (page != null) {
+                            log("☁︎ App 请求仍被拦，改用验证浏览器取页面")
+                            // iOS fetch branch: synthetic 200, empty headers, page as body.
+                            return JSONObject().put("status", 200).put("url", url.toString())
+                                .put("headers", JSONObject()).put("body", page)
+                        }
                     }
-                    throw PluginException("E_CF_REQUIRED", "已取消站点验证")
+                    if (retry) continue
+                    // No step above produced a retry: interactive verification once (Android keeps
+                    // the existing SiteVerifyHost hook as the fallback after the auto chain), else fail.
+                    if (!cfInteractiveTried) {
+                        cfInteractiveTried = true
+                        val handler = onVerifyRequired
+                        if (handler != null) {
+                            log("⚠ ${url.host} 触发站点验证，等待用户完成验证")
+                            if (handler(url.toString())) {
+                                headers["User-Agent"] = learnedUA ?: DEFAULT_UA
+                                continue
+                            }
+                            throw PluginException("E_CF_REQUIRED", "已取消站点验证")
+                        }
+                    }
+                    throw PluginException("E_CF_REQUIRED", url.toString())
                 }
             }
             val o = JSONObject().put("status", status).put("url", url.toString()).put("headers", JSONObject(hdrs))
@@ -557,16 +616,6 @@ class PluginHost(
         } finally {
             pendingExtraCookies.remove()
         }
-    }
-
-    private fun isCloudflareChallenge(status: Int, hdrs: Map<String, String>, text: String?): Boolean {
-        if (hdrs["cf-mitigated"]?.contains("challenge", ignoreCase = true) == true) return true
-        if (status != 403 && status != 503) return false
-        val body = text ?: return false
-        return body.contains("Just a moment", ignoreCase = true) ||
-            body.contains("cf-browser-verification", ignoreCase = true) ||
-            body.contains("cdn-cgi/challenge-platform", ignoreCase = true) ||
-            body.contains("Enable JavaScript and cookies to continue", ignoreCase = true)
     }
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("%7E", "~")
@@ -595,6 +644,28 @@ class PluginHost(
             "content-length", "transfer-encoding", "te", "upgrade", "proxy-connection", "keep-alive")
 
         fun fail(m: String) = PluginException("E_INTERNAL", m)
+
+        /**
+         * iOS PluginCrypto.gunzip (STV/Plugins/PluginCrypto.swift:162-178): gzip (`1f 8b`, incl. optional
+         * FEXTRA/FNAME/FCOMMENT/FHCRC fields, handled by [GZIPInputStream]) or a zlib stream (`0x78…`,
+         * decoded with [InflaterInputStream]). Anything else, or corrupt input, fails like iOS ("解压失败").
+         */
+        fun gunzip(bytes: ByteArray): ByteArray {
+            val input = ByteArrayInputStream(bytes)
+            return try {
+                when {
+                    bytes.size > 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte() ->
+                        GZIPInputStream(input).readBytes()
+                    bytes.size > 2 && bytes[0] == 0x78.toByte() ->
+                        InflaterInputStream(input).readBytes()
+                    else -> throw fail("解压失败：不是 gzip / zlib 流")
+                }
+            } catch (e: PluginException) {
+                throw e
+            } catch (_: Exception) {
+                throw fail("解压失败")
+            }
+        }
 
         /** InputStream.readNBytes is API 33+; Android 11 needs this. */
         fun readCapped(s: java.io.InputStream, cap: Int): ByteArray {
