@@ -874,20 +874,19 @@ final class MPVMetalView: UIView {
         // live is cheap on current iPhones).
         let liveFLV = Self.liveBuffering && Self.isLiveFLVURL(u)
         _ = mpv_set_property_string(handle, "hwdec",
-                                    liveFLV ? "no" : "videotoolbox")
+                                    "videotoolbox")
         _ = mpv_set_property_string(handle, "framedrop",
-                                    liveFLV ? "no" : "vo")
+                                    "vo")
         _ = mpv_set_property_string(handle, "demuxer-seekable-cache",
-                                    liveFLV ? "no" : "yes")
+                                    "yes")
         _ = mpv_set_property_string(handle, "cache-pause-initial",
-                                    Self.liveBuffering ? "yes" : "no")
-        _ = mpv_set_property_string(handle, "cache-pause-wait",
-                                    liveFLV ? "5" : Self.liveBuffering ? "2" : "3")
+                                    "no")
+        _ = mpv_set_property_string(handle, "cache-pause-wait", "1")
         // Single-threaded slice decoding for live FLV: threaded
         // decoding of Douyu's FLV showed right-half 花屏 (lost
         // reference slices) while Huya stayed clean.
         _ = mpv_set_property_string(handle, "vd-lavc-threads",
-                                    liveFLV ? "1" : "0")
+                                    "0")
         // Live FLV must not reconnect inside the demuxer: lavf splices
         // the fresh stream (mid-GOP, jumped timestamps) into the old
         // one, which shows as 花屏 + half frame rate until the next
