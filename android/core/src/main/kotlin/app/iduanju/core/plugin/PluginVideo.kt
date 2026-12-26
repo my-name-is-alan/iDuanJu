@@ -5,6 +5,7 @@ import app.iduanju.core.util.Base64Codec
 import app.iduanju.core.util.ContentFilter
 import app.iduanju.core.util.NetGuard
 import app.iduanju.core.util.ProviderException
+import app.iduanju.core.util.SubtitleUrlGuard
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -435,6 +436,69 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         }
     }
 
+    /**
+     * SUB1: parse a play() `subtitles` array (`[{url, lang, format}]`, spec §4) into
+     * [HGSubtitle]s — the missing source end of the subtitle chain. Mirrors upstream
+     * iOS #148 (3fd653b) so both platforms accept the same plugin output: top-level
+     * `o["subtitles"]` and per-stream `st["subtitles"]` are parsed the same way and
+     * merged by the caller (stream first, deduped by URL).
+     *
+     * Validation reuses the P4 guard ([SubtitleUrlGuard.clean] — the same check
+     * `PlayerMedia.subtitle()` applies again at mount time): only public HTTPS-443
+     * addresses pass. Anything else is dropped with a log line, never failing the
+     * episode — the other tracks and the stream itself are unaffected. `lang` falls
+     * back to `language`; `format` falls back to the URL path extension when it is
+     * a known subtitle extension; `name` falls back to `label` / `title`, then to a
+     * language-derived display name (iOS `subtitleDisplayName`).
+     *
+     * Per-subtitle `headers` are deliberately NOT carried: on Android the subtitle
+     * fetch goes through the owning stream's headers in `PlayerSources` (unlike iOS,
+     * which fetches subtitles itself with a URLRequest), so there is nowhere to
+     * attach them and [HGSubtitle] has no headers field.
+     */
+    private fun parseSubtitles(raw: Any?): List<HGSubtitle> {
+        val items = PluginOut.objs(raw, MAX_SUBTITLES)
+        if (items.isEmpty()) return emptyList()
+        val out = ArrayList<HGSubtitle>(items.size)
+        val seen = HashSet<String>(items.size)
+        for (item in items) {
+            val rawUrl = PluginOut.url(item.opt("url"))
+            val url = SubtitleUrlGuard.clean(rawUrl)
+            if (url == null) {
+                val host = runCatching { java.net.URI(rawUrl).host }.getOrNull()
+                inst.host.log("✕ 丢弃非公网 HTTPS 的字幕地址 ${host ?: rawUrl.take(40)}")
+                continue
+            }
+            if (!seen.add(url)) continue
+            val lang = PluginOut.s(item.opt("lang"), 24).ifEmpty { PluginOut.s(item.opt("language"), 24) }.ifEmpty { null }
+            val rawFmt = PluginOut.s(item.opt("format"), 16).lowercase()
+            val extFmt = url.substringBefore('#').substringBefore('?').substringAfterLast('/')
+                .substringAfterLast('.', "").lowercase()
+                // Same keys as PlayerMedia.subtitleMimeByName (iOS #148 only lists
+                // vtt/srt/ass/ssa here; ttml/dfxp are also exact-match mime keys on
+                // Android, so deriving them is equally safe).
+                .takeIf { it in setOf("vtt", "srt", "ass", "ssa", "ttml", "dfxp") }.orEmpty()
+            val fmt = rawFmt.ifEmpty { extFmt }.ifEmpty { null }
+            val rawName = PluginOut.s(item.opt("name"), 60).ifEmpty { PluginOut.s(item.opt("label"), 60) }
+                .ifEmpty { PluginOut.s(item.opt("title"), 60) }
+            out += HGSubtitle(rawName.ifEmpty { subtitleDisplayName(lang, fmt) }, url, lang, fmt)
+        }
+        return out
+    }
+
+    /** Display name for a subtitle track with no plugin-supplied name (iOS #148). */
+    private fun subtitleDisplayName(lang: String?, format: String?): String {
+        val base = when (lang?.lowercase()) {
+            "zh", "zh-cn", "zh-hans", "chi", "zho" -> "简体中文"
+            "zh-tw", "zh-hant", "zh-hk" -> "繁体中文"
+            "en", "en-us", "eng" -> "English"
+            "ja", "jpn" -> "日本語"
+            "ko", "kor" -> "한국어"
+            else -> lang?.takeIf { it.isNotBlank() } ?: "外挂字幕"
+        }
+        return if (format.isNullOrEmpty()) base else "$base (${format.uppercase()})"
+    }
+
     /** Y13: cap the total episode count across all play lines at [MAX_DETAIL_EPISODES_TOTAL].
      * Lines are kept in plugin order; the line where the budget runs out is cut mid-list and
      * later lines are dropped entirely. Episode numbers inside a cut line stay contiguous
@@ -495,6 +559,9 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             inst.host.log("⚠ 插件返回 $rawStreamCount 条流，超出上限 $MAX_STREAMS 条，已丢弃后 ${rawStreamCount - MAX_STREAMS} 条")
         }
         val offeredStreams = PluginOut.objs(o.opt("streams"), MAX_STREAMS)
+        // SUB1: top-level subtitles apply to every stream (merged with each stream's own
+        // subtitles below, stream first). Parsed once here, not per stream.
+        val topSubtitles = parseSubtitles(o.opt("subtitles"))
         val streams = offeredStreams.mapIndexedNotNull { i, st ->
             val u = PluginOut.url(st.opt("url"))
             val url = runCatching { java.net.URI(u) }.getOrNull(); val host = url?.host
@@ -567,7 +634,12 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             // refused at the transport layer, while a legitimate CDN 302 (public -> public) still works.
             // lan=true stays reserved for sources that are explicitly allowed to be local (e.g. TG files,
             // Hongguo/Huangguo direct streams); do not flip this back without a redirect-safety review.
-            HGStream("p$i", PluginOut.s(st.opt("name"), 40).ifEmpty { host }, u, key = key, kind = kind, headers = h, hlsManifest = inlineManifest, lan = false)
+            // SUB1: per-stream subtitles, merged with the top-level ones (stream first,
+            // deduped by URL — same merge as iOS #148). The merged list travels with the
+            // stream: HGStream.subtitles -> EpisodeCache -> Playable -> PlayerMedia.subtitle(),
+            // which re-validates each URL (P4) and mounts it on the ExoPlayer item.
+            val mergedSubtitles = (parseSubtitles(st.opt("subtitles")) + topSubtitles).distinctBy { it.url }
+            HGStream("p$i", PluginOut.s(st.opt("name"), 40).ifEmpty { host }, u, key = key, kind = kind, headers = h, subtitles = mergedSubtitles, hlsManifest = inlineManifest, lan = false)
         }
         // Y7: distinguish "the plugin returned no streams" from "every stream it returned
         // failed validation" — the old message blamed the plugin for returning nothing when
@@ -713,6 +785,9 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
     companion object {
         /** Y8: max streams parsed from one play() result; more are logged and dropped. */
         const val MAX_STREAMS = 12
+        /** SUB1: max subtitles parsed from one `subtitles` array (top-level or per-stream),
+         * mirroring upstream iOS #148 (`list.prefix(20)`). */
+        const val MAX_SUBTITLES = 20
         /** Y2: max inline HLS manifest size; aligned with [PluginInstance.MAX_RESULT_JSON_CHARS]
          * (8 MB) — see [PluginVideo.inlineManifestOf]. */
         const val MAX_INLINE_MANIFEST_CHARS = 8 shl 20
