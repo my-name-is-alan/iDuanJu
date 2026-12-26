@@ -499,6 +499,68 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         return if (format.isNullOrEmpty()) base else "$base (${format.uppercase()})"
     }
 
+    /**
+     * SUB2: app-side subtitle fallback. When play() returns no subtitles, the plugin may
+     * name its detail/play page in the play() result (`subtitlePage`, spec §4); the page
+     * is fetched once here and scanned for subtitle addresses by [SubtitlePageExtractor].
+     *
+     * Why the page comes from the plugin: the app never sees a detail/play page URL —
+     * `HGEpisode.page` is the play-line name, `detail()` returns parsed JSON only, and
+     * only the plugin JS knows which page it fetched or constructed. The plugin therefore
+     * hands over the URL; the app does the fetching and the scanning, so the security
+     * decisions stay on the app side:
+     *  - the page URL must pass the same public-HTTPS-443 guard as stream URLs
+     *    ([isBlockedPublicUrl]) AND live on a domain the plugin manifest declares
+     *    ([PluginHost.allowsDomain]) — an arbitrary third-party page is never fetched;
+     *  - the fetch goes through `PluginHost.handle("http.request")`, i.e. the exact
+     *    guarded fetch the plugin JS itself gets: manifest allowlist re-checked,
+     *    redirects re-authorized hop by hop, plugin cookies + UA, 5 s timeout. Any
+     *    failure (permission, timeout, non-2xx, oversize page) is caught here and
+     *    degrades to "no subtitles" — never failing the episode;
+     *  - extracted addresses must be same-site (page host or a stream host) and still
+     *    pass the P4 guard inside [parseSubtitles], exactly like play() subtitles.
+     * Runs on the resolve() IO path (never the main thread) and at most once per
+     * resolve — EpisodeCache caches the resolved result for 3 minutes.
+     */
+    private fun fetchPageSubtitles(o: JSONObject, streams: List<HGStream>): List<HGSubtitle> {
+        val rawPage = PluginOut.url(o.opt("subtitlePage"))
+        if (rawPage.isEmpty()) return emptyList()
+        if (isBlockedPublicUrl(rawPage)) {
+            inst.host.log("✕ 丢弃非公网 HTTPS 的字幕页地址 ${runCatching { java.net.URI(rawPage).host }.getOrNull() ?: rawPage.take(40)}")
+            return emptyList()
+        }
+        val pageHost = runCatching { java.net.URI(rawPage).host?.lowercase() }.getOrNull().orEmpty()
+        if (pageHost.isEmpty() || !inst.host.allowsDomain(pageHost)) {
+            inst.host.log("✕ 字幕页不在插件声明域名内，已忽略 $pageHost")
+            return emptyList()
+        }
+        val html = try {
+            val args = JSONObject().put("url", rawPage).put("method", "GET")
+                .put("timeout", SUBTITLE_PAGE_TIMEOUT_MS).put("responseType", "text")
+            val res = inst.host.handle("http.request", args.toString()) ?: return emptyList()
+            val jo = JSONObject(res)
+            if (jo.optInt("status") !in 200..299) {
+                inst.host.log("✕ 字幕页取页失败 ${jo.optInt("status")} $pageHost")
+                return emptyList()
+            }
+            jo.optString("body")
+        } catch (e: Exception) {
+            inst.host.log("✕ 字幕页取页失败 ${e.javaClass.simpleName} $pageHost")
+            return emptyList()
+        }
+        if (html.isEmpty()) return emptyList()
+        if (html.length > MAX_SUBTITLE_PAGE_CHARS) {
+            inst.host.log("✕ 字幕页过大（${html.length} 字符），已忽略 $pageHost")
+            return emptyList()
+        }
+        val allowedHosts = (streams.mapNotNull { runCatching { java.net.URI(it.url).host?.lowercase() }.getOrNull() } + pageHost).toSet()
+        val found = SubtitlePageExtractor.extract(html, rawPage, allowedHosts)
+        if (found.length() == 0) return emptyList()
+        val subs = parseSubtitles(found)
+        if (subs.isNotEmpty()) inst.host.log("✓ 字幕页 $pageHost 提取到 ${subs.size} 条字幕")
+        return subs
+    }
+
     /** Y13: cap the total episode count across all play lines at [MAX_DETAIL_EPISODES_TOTAL].
      * Lines are kept in plugin order; the line where the budget runs out is cut mid-list and
      * later lines are dropped entirely. Episode numbers inside a cut line stay contiguous
@@ -653,6 +715,16 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
             throw ProviderException.upstream("插件返回的地址未通过安全校验（已丢弃 ${offeredStreams.size} 条）")
         }
         val first = streams.first()
+        // SUB2: fallback — play() returned no subtitles on any stream. If the plugin named
+        // its detail/play page (subtitlePage), fetch it once and scan for subtitle addresses;
+        // anything found is attached to every stream. Best-effort: any failure leaves the
+        // streams subtitle-less and playback proceeds. Only runs here, inside resolve(),
+        // so EpisodeCache's 3-minute resolved cache makes it at most one fetch per episode.
+        var resolvedStreams = streams
+        if (streams.all { it.subtitles.isEmpty() }) {
+            val pageSubtitles = fetchPageSubtitles(o, streams)
+            if (pageSubtitles.isNotEmpty()) resolvedStreams = streams.map { it.copy(subtitles = pageSubtitles) }
+        }
         // P5: the danmaku address gets the same public-HTTPS-443 SSRF guards as stream URLs
         // (isBlockedPublicUrl above). A rejected address is dropped with a log line, not passed on:
         // otherwise it would be a second, unguarded fetch channel into the local network.
@@ -662,7 +734,7 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         val danmakuRaw = PluginOut.url(o.opt("danmaku"))
         val danmaku = danmakuRaw.takeIf { it.isNotEmpty() && !isBlockedPublicUrl(it) }
         if (danmakuRaw.isNotEmpty() && danmaku == null) inst.host.log("✕ 丢弃非公网 HTTPS 的弹幕地址 ${danmakuRaw.take(60)}")
-        return HGResolvedVideo(ep.vid, first.url, streams = streams, expiresAt = normalizeExpiresAt(o.optLong("expiresAt")),
+        return HGResolvedVideo(ep.vid, first.url, streams = resolvedStreams, expiresAt = normalizeExpiresAt(o.optLong("expiresAt")),
             danmaku = danmaku)
     }
 
@@ -788,6 +860,10 @@ class PluginVideo(val inst: PluginInstance, private val extraDomains: List<Strin
         /** SUB1: max subtitles parsed from one `subtitles` array (top-level or per-stream),
          * mirroring upstream iOS #148 (`list.prefix(20)`). */
         const val MAX_SUBTITLES = 20
+        /** SUB2: page fetch timeout for the subtitle fallback (short: subtitles are best-effort). */
+        const val SUBTITLE_PAGE_TIMEOUT_MS = 5_000
+        /** SUB2: largest detail/play page accepted for scanning (pages carrying subtitles are small). */
+        const val MAX_SUBTITLE_PAGE_CHARS = 2 * 1024 * 1024
         /** Y2: max inline HLS manifest size; aligned with [PluginInstance.MAX_RESULT_JSON_CHARS]
          * (8 MB) — see [PluginVideo.inlineManifestOf]. */
         const val MAX_INLINE_MANIFEST_CHARS = 8 shl 20
