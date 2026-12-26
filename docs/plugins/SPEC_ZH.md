@@ -52,7 +52,7 @@ manga18fx/
 | `category` | `{ id, page, filters }` | `{ items, page, hasMore }` | 分类翻页，`page` 从 1 开始 |
 | `search` | `{ keyword, page }` | `{ items, page, hasMore }` | 全局搜索会并发调用所有开着的插件 |
 | `detail` | `{ id }` | 视频：`{ title, cover, desc, lines:[{name, episodes:[{id,name}]}], blocks?, mode?, items? }`；漫画：`{ title, cover, desc, chapters:[{id,name}] }` | 进详情页或二级列表 |
-| `play` | `{ line, episodeId, id }` | `{ streams:[{ url, format, headers, proxy? }], subtitles?, danmaku?, skip? }` | 点播放；`expiresAt` 到期前会再调 |
+| `play` | `{ line, episodeId, id }` | `{ streams:[{ url, format, headers, proxy? }], subtitles?, subtitlePage?, danmaku?, skip? }` | 点播放；`expiresAt` 到期前会再调 |
 | `pages` | `{ chapterId }` | `{ images:[{ url, transform? }], headers? }` | 漫画进章节 |
 | `danmaku` | `{ episodeKey, episodeId, seriesId, id, line, title, episodeName, ep, url, from, to }` | `{ items:[{ time, text, color?, mode?, likes? }], truncated? }` 等 | 可选；支持独立 `danmaku()` 导出或由 `play()` 直接返回 |
 | `filterPanel` | `{ genre? }` | `{ rows:[{ type, name, selectType?: "single"\|"multi"\|1\|2, items:[{ id, name }] }] }` | 可选；分类找片多维筛选面板（配合 `category({ id: "__filter", filters, offset, sessionId, seenIds })`） |
@@ -143,6 +143,8 @@ return {
 ```
 
 `proxy` 能声明的处理（都由 App 原生代码执行，插件不在播放热路径里跑代码）：`stripFakeHeader`（去假头）、`hlsKey`（覆盖 AES-128 key）、`segmentDecrypt`（分段解密）、`drm: {type:'cenc-ctr', key}`（CENC MP4 解密）、`rewriteHosts`（段地址换 CDN）。
+
+**字幕兜底（`subtitlePage`，可选）**：`play()` 没返回字幕时，插件可额外返回 `subtitlePage: 'https://example.com/play/123'`——本集详情页或播放页的绝对地址，App 会取该页一次（5 秒超时、最多 2MB）并扫描字幕：`<track kind="subtitles" src>`、`.vtt/.srt/.ass/.ttml` 直链、JSON 里的 `subtitles` 字段。只接受同站地址（与该页或流地址同 host）且须通过公网 HTTPS 校验；取页失败、无字幕时静默无字幕，不影响播放。`subtitlePage` 必须是插件 `permissions.http` 声明过的域名，否则 App 不会取。注意：App 只能扫到服务端已返回的页面内容，纯 JS 渲染、无服务端字幕信息的页面扫不到——那种站请直接在 `play()` 里返回 `subtitles`。
 
 图片同理：`transform: {type:'stripes', segments: 10}` 让 App 原生把打乱的横条拼回去（18comic 这类）；`{type:'aes', ...}` 解密加密图片（黄果封面这类）。
 
