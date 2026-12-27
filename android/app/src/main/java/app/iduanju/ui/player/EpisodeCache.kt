@@ -251,7 +251,7 @@ object EpisodeCache {
 
     /**
      * iOS serves the ad-stripped playlist from its loopback proxy; here it is written to a local file. Null when there
-     * is nothing to strip or the playlist must stay as it is (live, separate audio renditions): play the address itself.
+     * is nothing to strip or the playlist must stay as it is (live, separate audio/subtitle renditions): play the address itself.
      */
     private fun localPlaylist(vid: String, s: HGStream): Playable? {
         val hasInline = !s.hlsManifest.isNullOrBlank()
@@ -266,7 +266,7 @@ object EpisodeCache {
                 } else {
                     PlayerHttp.quick(s.lan, 5_000).newCall(Request.Builder().url(u).apply { headers.forEach { (k, v) -> header(k, v) } }.build()).execute().use { resp ->
                         if (!resp.isSuccessful) throw java.io.IOException("播放列表 HTTP ${resp.code}")
-                        PlayerHttp.playlist(resp).also { if (Regex("#EXT-X-MEDIA:[^\\n]*TYPE=AUDIO[^\\n]*URI=").containsMatchIn(it)) renditions = true }
+                        PlayerHttp.playlist(resp).also { if (app.iduanju.core.hls.HLSLocal.hasSeparateRenditions(it)) renditions = true }
                     }
                 }
             }
