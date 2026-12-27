@@ -22,6 +22,21 @@ object HLSLocal {
 
     private fun resolve(base: URI, s: String): String? = try { base.resolve(URI(s.replace(" ", "%20"))).toString() } catch (_: Exception) { null }
 
+    /**
+     * SUB3: a master playlist declares separate renditions that only the master carries —
+     * audio renditions and subtitle renditions (`#EXT-X-MEDIA:TYPE=AUDIO|SUBTITLES ... URI=`).
+     * [prepare] follows the best variant and returns only its media playlist, so any
+     * rendition declared in the master is lost unless the caller bails out and plays the
+     * master address itself (what `EpisodeCache.localPlaylist` already did for AUDIO; the
+     * SUBTITLES case was missing, so HLS subtitle renditions were silently dropped whenever
+     * the playlist went through the local rewrite). Case-sensitive, like the HLS tag
+     * grammar, and the declaration must carry a URI on the same line — a `TYPE=CLOSED-CAPTIONS`
+     * line with only an INSTREAM-ID is in-band captions in the segments, not a separate
+     * rendition, and is not affected by the rewrite.
+     */
+    private val renditionDecl = Regex("""#EXT-X-MEDIA:[^\n]*TYPE=(AUDIO|SUBTITLES)[^\n]*URI="""")
+    fun hasSeparateRenditions(text: String): Boolean = renditionDecl.containsMatchIn(text)
+
     /** Picks the highest-BANDWIDTH variant of a master playlist, or null for a media playlist. */
     fun bestVariant(text: String, base: URI): String? {
         val lines = text.split("\n").map { it.trim() }
